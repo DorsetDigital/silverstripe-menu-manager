@@ -109,7 +109,14 @@ class MenuManagerAdmin extends LeftAndMain
         // LinkField itself owns the LinkTarget relation and its modal save.
         // publishRecursive follows $owns, making that saved draft live.
         $item->publishRecursive();
-        return $this->jsonResponse(['ok' => true]);
+        $item = MenuItem::get()->byID($id);
+        return $this->jsonResponse([
+            'ok' => true,
+            'linkTargetId' => $item->LinkType === 'link' ? (int) $item->LinkTargetID : 0,
+            'linkTitle' => $item->LinkType === 'link' && $item->LinkTarget()->exists()
+                ? (string) $item->LinkTarget()->getTitle()
+                : '',
+        ]);
     }
 
     private function jsonResponse(array $payload, int $status = 200): HTTPResponse
