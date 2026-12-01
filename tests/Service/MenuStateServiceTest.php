@@ -9,6 +9,8 @@ use DorsetDigital\MenuManager\Model\Menu;
 use DorsetDigital\MenuManager\Model\MenuItem;
 use DorsetDigital\MenuManager\Service\MenuStateService;
 use SilverStripe\Dev\SapphireTest;
+use SilverStripe\LinkField\Models\ExternalLink;
+use SilverStripe\Versioned\Versioned;
 
 class MenuStateServiceTest extends SapphireTest
 {
@@ -121,6 +123,47 @@ class MenuStateServiceTest extends SapphireTest
         } finally {
             $this->assertSame($before['revision'], $service->snapshot()['revision']);
         }
+    }
+
+    public function testLinkFieldRelationSurvivesStaleJsonAndPublishesOnSaveAll(): void
+    {
+        $menu = Menu::create([
+            'Title' => 'Main navigation',
+            'MenuKey' => 'main',
+            'MaximumDepth' => 4,
+            'Sort' => 1,
+        ]);
+        $menu->write();
+        $item = MenuItem::create([
+            'MenuID' => $menu->ID,
+            'Title' => 'External',
+            'LinkType' => 'link',
+            'Sort' => 1,
+        ]);
+        $item->write();
+        $service = new MenuStateService();
+        $beforeLinkFieldEdit = $service->snapshot();
+
+        // LinkField's modal writes the Link and updates its owner independently
+        // of the hierarchy editor. The next Save all must not undo its work.
+        $link = ExternalLink::create([
+            'ExternalUrl' => 'https://example.org/',
+            'LinkText' => 'Example',
+            'OwnerID' => $item->ID,
+            'OwnerClass' => MenuItem::class,
+            'OwnerRelation' => 'LinkTarget',
+        ]);
+        $link->write();
+        $item->LinkTargetID = $link->ID;
+        $item->write();
+
+        $this->assertSame($beforeLinkFieldEdit['revision'], $service->snapshot()['revision']);
+        $service->save($beforeLinkFieldEdit);
+
+        $this->assertSame((int) $link->ID, (int) MenuItem::get()->byID($item->ID)->LinkTargetID);
+        $this->assertTrue((bool) Versioned::get_by_stage(
+            ExternalLink::class, Versioned::LIVE
+        )->byID($link->ID));
     }
 
     public function testRejectsDuplicateItemsWithoutWriting(): void
