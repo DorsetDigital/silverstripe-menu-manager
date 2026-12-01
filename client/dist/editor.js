@@ -26,28 +26,57 @@
     const collapsed = new Set();
 
     const saveButton = form.querySelector('[name="action_saveMenuState"]');
-    const pagePickerHolder = form.querySelector('[data-mm-page-picker-holder]');
-    const pagePickerInput = form.querySelector('[name="MenuItemPageID"]');
-    const pagePickerField = pagePickerInput?.closest('.field') || pagePickerInput?.parentElement || null;
-    let updatingPagePicker = false;
-    if (pagePickerInput) {
-      pagePickerInput.addEventListener('change', () => {
-        if (updatingPagePicker) return;
-        const selected = findItem(selectedId)?.item;
-        if (!selected || selected.type !== 'page') return;
-        selected.pageId = Number(pagePickerInput.value) || 0;
-        selected.pageTitle = selected.pageId ? (pagePickerInput.getAttribute('data-title') || selected.pageTitle || '') : '';
-        markChanged();
-      });
+    const nativeFieldHost = form.querySelector('[data-mm-item-fields-holder]');
+    const fieldNames = {
+      title: 'MenuItemTitle',
+      type: 'MenuItemLinkType',
+      pageId: 'MenuItemPageID',
+      url: 'MenuItemExternalURL',
+      newTab: 'MenuItemOpenInNew'
+    };
+    const controls = Object.fromEntries(Object.entries(fieldNames).map(([key, name]) =>
+      [key, form.querySelector('[name="' + name + '"]')]));
+    const fieldHolders = Object.fromEntries(Object.entries(controls).map(([key, input]) =>
+      [key, input?.closest('.field') || input?.closest('.form-group') || input?.parentElement || null]));
+    let syncingControls = false;
+    function setControls(item) {
+      syncingControls = true;
+      if (controls.title) controls.title.value = item.title || '';
+      if (controls.type) controls.type.value = item.type || 'heading';
+      if (controls.url) controls.url.value = item.url || '';
+      if (controls.newTab) controls.newTab.checked = !!item.openInNew;
+      if (controls.pageId) {
+        const value = item.pageId ? String(item.pageId) : '';
+        if (controls.pageId.value !== value) {
+          controls.pageId.value = value;
+          controls.pageId.dispatchEvent(new Event('input', { bubbles: true }));
+          controls.pageId.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      }
+      syncingControls = false;
     }
-    function setPagePicker(id) {
-      if (!pagePickerInput) return;
-      if (String(pagePickerInput.value || 0) === String(id || 0)) return;
-      updatingPagePicker = true;
-      pagePickerInput.value = String(id || '');
-      pagePickerInput.dispatchEvent(new Event('input', { bubbles: true }));
-      pagePickerInput.dispatchEvent(new Event('change', { bubbles: true }));
-      updatingPagePicker = false;
+    function readControlChange(key) {
+      if (syncingControls) return;
+      const item = findItem(selectedId)?.item;
+      if (!item) return;
+      if (key === 'title') item.title = controls.title.value;
+      if (key === 'type') {
+        item.type = controls.type.value;
+        item.pageId = 0;
+        item.pageTitle = '';
+        item.url = '';
+      }
+      if (key === 'pageId') {
+        item.pageId = Number(controls.pageId.value) || 0;
+        item.pageTitle = '';
+      }
+      if (key === 'url') item.url = controls.url.value;
+      if (key === 'newTab') item.openInNew = controls.newTab.checked;
+      markChanged();
+    }
+    for (const [key, input] of Object.entries(controls)) {
+      if (!input) continue;
+      input.addEventListener('change', () => readControlChange(key));
     }
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     const currentMenu = () => working.menus.find(m => m.key === activeKey);
@@ -249,61 +278,26 @@
       const found = findItem(selectedId);
       if (!found) {
         const p = document.createElement('p');
-        p.textContent = 'Select an item to edit its label and link.';
-        container.append(p); return;
+        p.textContent = 'Select an item to edit its label and destination.';
+        container.append(p);
+        return;
       }
       const item = found.item;
       const section = document.createElement('section');
       section.className = 'dd-mm-item-editor';
-      const title = document.createElement('h3'); title.textContent = 'Edit menu item'; section.append(title);
-      function field(label, type, value, update, options = []) {
-        const text = document.createElement('label');
-        text.textContent = label;
-        const input = type === 'select' ? document.createElement('select') : document.createElement('input');
-        input.id = 'dd-mm-' + label.toLowerCase().replace(/\W+/g, '-');
-        text.htmlFor = input.id;
-        if (type === 'select') {
-          options.forEach(([value, label]) => input.add(new Option(label, value)));
-        } else { input.type = type; }
-        if (type === 'checkbox') input.checked = Boolean(value);
-        else input.value = value;
-        input.addEventListener('change', () => {
-          update(type === 'checkbox' ? input.checked : input.value);
-          markChanged();
-        });
-        section.append(text, input);
-      }
-      field('Label', 'text', item.title, v => item.title = v);
-      field('Link type', 'select', item.type, v => {
-        item.type = v; item.pageId = 0; item.url = '';
-      }, [['heading', 'Heading only'], ['page', 'Internal page'], ['url', 'External URL']]);
-      if (item.type === 'page') {
-        const nativePicker = pagePickerField || pagePickerHolder;
-        if (nativePicker) {
-          nativePicker.hidden = false;
-          section.append(nativePicker);
-          setPagePicker(item.pageId);
-        } else {
-          const warning = document.createElement('p');
-          warning.textContent = 'The CMS page selector is unavailable.';
-          section.append(warning);
+      const title = document.createElement('h3');
+      title.textContent = 'Edit menu item';
+      section.append(title);
+      setControls(item);
+      for (const name of ['title', 'type',
+          ...(item.type === 'page' ? ['pageId'] : []),
+          ...(item.type === 'url' ? ['url'] : []),
+          ...(item.type !== 'heading' ? ['newTab'] : [])]) {
+        const holder = fieldHolders[name];
+        if (holder) {
+          holder.hidden = false;
+          section.append(holder);
         }
-      }
-      if (item.type === 'url') field('External URL', 'url', item.url, v => item.url = v);
-      if (item.type !== 'heading') {
-        const line = document.createElement('label');
-        line.className = 'dd-mm-checkbox';
-        const checkbox = document.createElement('input');
-        checkbox.type = 'checkbox';
-        checkbox.checked = Boolean(item.openInNew);
-        checkbox.addEventListener('change', () => {
-          item.openInNew = checkbox.checked;
-          markChanged();
-        });
-        const caption = document.createElement('span');
-        caption.textContent = 'Open in new tab';
-        line.append(checkbox, caption);
-        section.append(line);
       }
       container.append(section);
     }
@@ -421,10 +415,12 @@
     function render() {
       const menu = currentMenu();
       // Retain Silverstripe's mounted TreeDropdown and native action across rerenders.
-      if (pagePickerField && pagePickerHolder && pagePickerField.parentElement !== pagePickerHolder) {
-        pagePickerHolder.append(pagePickerField);
+      if (nativeFieldHost) {
+        for (const holder of Object.values(fieldHolders)) {
+          if (holder && holder.parentElement !== nativeFieldHost) nativeFieldHost.append(holder);
+        }
+        nativeFieldHost.hidden = true;
       }
-      if (pagePickerHolder) pagePickerHolder.hidden = true;
       if (saveButton && root.contains(saveButton)) saveButton.remove();
       root.replaceChildren();
       const layout = document.createElement('div'); layout.className = 'dd-mm-layout';
