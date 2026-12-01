@@ -33,7 +33,7 @@ class MenuManagerAdmin extends LeftAndMain
     private static array $required_permission_codes = ['ADMIN'];
     private static array $allowed_actions = ['searchPages'];
 
-    public function getEditForm(int $id = null, FieldList $fields = null): Form
+    public function getEditForm($id = null, $fields = null)
     {
         Requirements::css('dorsetdigital/silverstripe-menu-manager: client/dist/editor.css');
         Requirements::javascript('dorsetdigital/silverstripe-menu-manager: client/dist/editor.js');
