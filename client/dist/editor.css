@@ -38,7 +38,6 @@
 .dd-mm-dialog select{display:block;width:100%;padding:.45rem;margin:.5rem 0}
 .dd-mm-dialog-actions{display:flex;justify-content:flex-end;gap:.5rem;margin-top:1rem}
 
-.dd-mm-sidebar .dd-mm-save{align-self:stretch;margin-top:1rem}
 .dd-mm-key{margin:0 0 1.5rem;color:var(--dd-muted)}
 .dd-mm-key code{color:inherit}
 .dd-mm-workspace{display:grid;grid-template-columns:minmax(240px,1.1fr) minmax(260px,1fr);gap:1.5rem;align-items:stretch;flex:1;min-height:0}
@@ -64,9 +63,8 @@
 .dd-mm-button-primary{background:#1367a0;color:#fff;border-color:#1367a0}
 .dd-mm-button-primary:hover{background:#0f567f}
 
-/* Preserve Silverstripe's genuine FormAction in its native toolbar so entwine
-   can AJAX-submit it; the editor exposes a sidebar control that clicks it. */
-.dd-mm-form .toolbar--south.cms-content-actions{display:none}
+/* The native Silverstripe actions toolbar is intentionally visible again.
+   Save all remains in the standard CMS location beneath the full-height editor. */
 .dd-mm-details-panel .field{margin:1rem 0}
 .dd-mm-details-panel .field.checkbox,
 .dd-mm-details-panel .field.checkbox .form-check{display:flex;align-items:center;gap:.6rem}
