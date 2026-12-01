@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DorsetDigital\MenuManager\Model;
 
 use SilverStripe\ORM\DataObject;
+use SilverStripe\Core\Validation\ValidationResult;
 
 class Menu extends DataObject
 {
@@ -39,7 +40,7 @@ class Menu extends DataObject
         'MenuKey' => 'Key',
     ];
 
-    public function validate()
+    public function validate(): ValidationResult
     {
         $result = parent::validate();
         if (!preg_match('/^[a-z][a-z0-9_-]*$/', (string) $this->MenuKey)) {
