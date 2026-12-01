@@ -28,6 +28,9 @@ class MenuStateService
                 'title' => (string) $item->Title,
                 'type' => (string) $item->LinkType,
                 'linkTargetId' => $item->LinkType === 'link' ? (int) $item->LinkTargetID : 0,
+                'linkTitle' => $item->LinkType === 'link' && $item->LinkTarget()->exists()
+                    ? (string) $item->LinkTarget()->getTitle()
+                    : '',
                 'children' => [],
             ];
         }
@@ -70,7 +73,7 @@ class MenuStateService
         // changing the link should not block an unrelated menu save.
         $stripLinkIds = function (array $rows) use (&$stripLinkIds): array {
             foreach ($rows as &$row) {
-                unset($row['linkTargetId']);
+                unset($row['linkTargetId'], $row['linkTitle']);
                 $row['children'] = $stripLinkIds($row['children']);
             }
             return $rows;
