@@ -2,7 +2,7 @@
 
 A reusable, CMS 6-only hierarchical menu manager for Silverstripe.
 
-> **Development status:** PHP data model and navigation read API are now scaffolded. The visual editor in `prototype/menu-editor.html` is still a standalone proof-of-concept; CMS wiring, write validation and automated tests are **not yet complete**. Do not install on a production site.
+> **Development status:** First working implementation is on the draft feature branch. It includes a CMS admin screen, shared form, menu models, a transactional save service and a template/PHP read API. **It has not yet been installed or tested in a real Silverstripe 6 project.** This is not a release or production-ready module.
 
 ## Goals
 
@@ -40,14 +40,29 @@ $tree = $service->toArray('footer');  // nested JSON-ready arrays for Astro
 
 No module-owned public HTTP endpoint is created; projects can expose only the menus they need.
 
+## Local development install (feature branch only)
+
+Add this repository as a VCS repository in the consuming project's `composer.json`, then install the branch:
+
+```bash
+composer config repositories.dd-menu-manager vcs https://github.com/DorsetDigital/silverstripe-menu-manager
+composer require dorsetdigital/silverstripe-menu-manager:dev-feature/menu-editor-prototype
+```
+
+Run `dev/build?flush=1` and open `/admin/menu-manager` as an administrator.
+
+The module intentionally does not enable a public HTTP navigation API. Projects should call `NavigationService` and serialise `toArray('footer')` from their own public API endpoint.
+
 ## Prototyping
 
 See [the UI prototype](prototype/menu-editor.html) on the feature branch. Dragging reorders siblings only; use a contextual Move to… action for changing parents.
 
 ## Development work remaining
 
-- Integrate the editor into a Silverstripe 6 `LeftAndMain` form and verify native dirty-state detection.
-- Implement server-side hierarchy validator and atomic persistence with optimistic concurrency.
+- **Run against an actual Silverstripe 6 CMS**; verify admin form renders, saves, and that CMS unsaved-change navigation warnings fire for the single hidden JSON field.
+- Replace the current **temporary numeric Page ID input** with a real Silverstripe SiteTree picker. Do not consider the editor user-ready before this.
+- Audit the server-side hierarchy validation, transaction semantics and optimistic-revision race behaviour.
 - Use real SiteTree selectors, permission checks and CSRF protection.
 - Test nested global template iteration, valid URL resolution, no unpublished page leaks, save conflict behaviour and missing-link handling.
-- Bundle client JavaScript locally and run full Silverstripe test suite.
+- Test drag/reorder on touch devices; the current native HTML drag is an interim replacement for the SortableJS prototype, with menu actions as a fallback.
+- Add and run the Silverstripe PHPUnit integration suite and JS interaction tests.
