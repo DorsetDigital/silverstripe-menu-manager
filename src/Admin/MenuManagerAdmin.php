@@ -51,16 +51,16 @@ class MenuManagerAdmin extends LeftAndMain
             // One native field is shared by the currently selected menu item.
             // The JS editor moves its field holder into the details panel.
             LiteralField::create('ItemFieldsStart', '<div data-mm-item-fields-holder hidden>'),
-            TextField::create('MenuItemTitle', 'Label'),
+            TextField::create('MenuItemTitle', 'Label')->addExtraClass('no-change-track'),
             DropdownField::create('MenuItemLinkType', 'Link type', [
                 'heading' => 'Heading only',
                 'page' => 'Internal page',
                 'url' => 'External URL',
-            ]),
+            ])->addExtraClass('no-change-track'),
             TreeDropdownField::create('MenuItemPageID', 'Internal page', SiteTree::class)
-                ->setHasEmptyDefault(true),
-            TextField::create('MenuItemExternalURL', 'External URL'),
-            CheckboxField::create('MenuItemOpenInNew', 'Open in new tab'),
+                ->setHasEmptyDefault(true)->addExtraClass('no-change-track'),
+            TextField::create('MenuItemExternalURL', 'External URL')->addExtraClass('no-change-track'),
+            CheckboxField::create('MenuItemOpenInNew', 'Open in new tab')->addExtraClass('no-change-track'),
             LiteralField::create('ItemFieldsEnd', '</div>')
         );
         $actions = FieldList::create(
@@ -68,7 +68,7 @@ class MenuManagerAdmin extends LeftAndMain
         );
 
         $form = Form::create($this, 'EditForm', $fields, $actions);
-        $form->addExtraClass('CMS-edit-form');
+        $form->addExtraClass('cms-edit-form');
         $form->setTemplate($this->getTemplatesWithSuffix('_EditForm'));
         return $form;
     }
