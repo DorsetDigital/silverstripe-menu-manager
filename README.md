@@ -4,6 +4,42 @@ A reusable, CMS 6-only hierarchical menu manager for Silverstripe.
 
 > **Development status:** Pre-release. The module is undergoing integration testing against Silverstripe 6. The menu editor has been refactored to isolate its JavaScript controls from Silverstripe's React form widgets; do not treat it as production-ready until the DDEV smoke tests pass.
 
+## Native LinkField integration prototype (development only)
+
+This branch is an **isolated proof of integration**, not the completed replacement of
+the existing menu editor. It adds `silverstripe/linkfield:^5` and a `Link` has-one
+relation on `MenuItem`, but **deliberately retains** the current working
+`/admin/menu-manager` editor while we verify LinkField's native record-backed
+modal and save/publish behaviour. Existing development data does not need to be
+migrated.
+
+To try this branch in the DDEV project:
+
+```bash
+ddev composer require 'dorsetdigital/silverstripe-menu-manager:dev-spike/native-linkfield-menu-items'
+ddev sake dev/build flush=1
+```
+
+1. In **Menus**, create a menu and an item, and save it to give the item a real ID.
+2. Open **Menu Link Prototype** (`/admin/menu-link-prototype`) in the CMS.
+3. Open the saved menu item, find **Link destination** and use its native LinkField
+   modal to add an internal page link; try changing to an external URL or another
+   supported LinkField type.
+4. Save and reload the item. Confirm the Link relation is retained, and check whether
+   it has a published version.
+5. Verify the standard **Menus** screen still saves as before (this branch does not
+   yet use the new Link relation in its JSON/editor/frontend APIs).
+
+The decision gate is whether the genuine LinkField modal can work correctly for
+a menu-owned record in our CMS. Only after that passes should we remove
+`PageID`, `ExternalURL`, and `OpenInNew`, switch to two item types, and
+wire `NavigationService` to the Link model.
+
+**Versioning:** LinkField's Link objects are versioned by default. The module
+will not globally remove `Versioned` from `Link`, since other site features
+may use it. Publication and atomicity with Save all need to be designed and
+verified before this integration can replace the existing editor.
+
 ## Goals
 
 - Multiple named menus with stable keys (`main`, `footer`, `legal`).
