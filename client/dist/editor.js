@@ -440,14 +440,23 @@
         const drag = document.createElement('span');
         drag.className = 'dd-mm-drag';
         drag.textContent = '⠿';
-        drag.title = 'Drag to reorder within this level';
+        drag.title = 'Drag to reorder within this level; use Move to… to change parent';
+        drag.setAttribute('aria-label', 'Drag ' + itemDisplayTitle(item) + ' to reorder');
         drag.draggable = true;
         drag.addEventListener('dragstart', event => {
           event.stopPropagation();
-          event.dataTransfer.setData('text/plain', JSON.stringify({
-            id: item.id, parent: parentId === null ? 'root' : parentId
-          }));
+          clearDragFeedback();
+          draggedItem = { id: item.id, parent: parentId === null ? 'root' : parentId };
+          event.dataTransfer.setData('text/plain', JSON.stringify(draggedItem));
           event.dataTransfer.effectAllowed = 'move';
+          // The native preview of a tiny span is nearly invisible. Supply a
+          // labelled row-sized preview, without moving the actual list item.
+          dragGhost = document.createElement('div');
+          dragGhost.className = 'dd-mm-drag-ghost';
+          dragGhost.textContent = '⠿  ' + itemDisplayTitle(item);
+          document.body.append(dragGhost);
+          event.dataTransfer.setDragImage(dragGhost, 24, 20);
+          row.classList.add('dd-mm-dragging');
         });
         row.append(drag);
 
@@ -492,23 +501,45 @@
         actions.append(list); row.append(actions);
         li.append(row);
 
-        // Reordering uses matching parent IDs and never changes the hierarchy.
+        // Reorder only siblings. Show a precise insertion line (above/below)
+        // and never suggest a valid drop for a different parent or itself.
+        const sameParent = () => draggedItem &&
+          draggedItem.parent === (parentId === null ? 'root' : parentId) &&
+          draggedItem.id !== item.id;
+        const dropAfter = event => {
+          const bounds = row.getBoundingClientRect();
+          return event.clientY > bounds.top + bounds.height / 2;
+        };
         row.addEventListener('dragover', event => {
-          if (!event.dataTransfer.types.includes('text/plain')) return;
+          if (!draggedItem) return;
           event.preventDefault();
-          event.dataTransfer.dropEffect = 'move';
+          const valid = sameParent();
+          event.dataTransfer.dropEffect = valid ? 'move' : 'none';
+          root.querySelectorAll('.dd-mm-drop-before, .dd-mm-drop-after').forEach(node =>
+            node.classList.remove('dd-mm-drop-before', 'dd-mm-drop-after'));
+          if (valid) row.classList.add(dropAfter(event) ? 'dd-mm-drop-after' : 'dd-mm-drop-before');
+        });
+        row.addEventListener('dragleave', event => {
+          if (!row.contains(event.relatedTarget)) {
+            row.classList.remove('dd-mm-drop-before', 'dd-mm-drop-after');
+          }
         });
         row.addEventListener('drop', event => {
-          event.preventDefault(); event.stopPropagation();
-          let source;
-          try { source = JSON.parse(event.dataTransfer.getData('text/plain')); } catch { return; }
-          const thisParent = parentId === null ? 'root' : parentId;
-          if (source.parent !== thisParent || source.id === item.id) return;
+          if (!draggedItem) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const source = draggedItem;
+          const valid = sameParent();
+          const after = dropAfter(event);
+          clearDragFeedback();
+          if (!valid) return;
           const origin = items.findIndex(x => x.id === source.id);
           const destination = items.findIndex(x => x.id === item.id);
           if (origin < 0 || destination < 0) return;
+          const insertion = destination + (after ? 1 : 0) - (origin < destination + (after ? 1 : 0) ? 1 : 0);
+          if (insertion === origin) return;
           const [moving] = items.splice(origin, 1);
-          items.splice(destination, 0, moving);
+          items.splice(insertion, 0, moving);
           markChanged();
         });
         if (item.children.length && !collapsed.has(item.id)) {
@@ -788,7 +819,9 @@
         itemEditor(details);
       } else {
         const message = document.createElement('p');
-        message.textContent = 'Create a menu to begin.';
+        message.textContent = working.menus.length
+          ? 'Select a menu from the left to view its items.'
+          : 'Create a menu to begin.';
         header.append(message);
       }
       if (!root.querySelector('[data-mm-dialog]')) {
