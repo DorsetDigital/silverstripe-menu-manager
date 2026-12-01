@@ -274,6 +274,11 @@
           const query = search.value.trim();
           item.pageId = 0;
           item.pageTitle = '';
+          // Invalidated selection is itself a change, even before a new page
+          // is chosen. Keep the save/leave warning in sync without rerendering
+          // and stealing focus from the search input.
+          synchronize();
+          status('Unsaved changes');
           clearTimeout(searchTimer);
           options.hidden = true;
           if (query.length < 2) return;
