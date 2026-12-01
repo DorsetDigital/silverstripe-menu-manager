@@ -255,7 +255,58 @@
         item.type = v; item.pageId = 0; item.url = '';
       }, [['heading', 'Heading only'], ['page', 'Internal page'], ['url', 'External URL']]);
       if (item.type === 'page') {
-        field('Page ID (temporary)', 'number', item.pageId, v => item.pageId = Number(v));
+        const pickerLabel = document.createElement('label');
+        pickerLabel.textContent = 'Internal page';
+        pickerLabel.htmlFor = 'dd-mm-page-search';
+        const search = document.createElement('input');
+        search.id = 'dd-mm-page-search';
+        search.type = 'search';
+        search.autocomplete = 'off';
+        search.placeholder = 'Search pages by title…';
+        search.value = item.pageTitle || (item.pageId ? 'Page #' + item.pageId : '');
+        const options = document.createElement('select');
+        options.size = 6;
+        options.setAttribute('aria-label', 'Matching pages');
+        options.hidden = true;
+        let requestCounter = 0;
+        let searchTimer;
+        search.addEventListener('input', () => {
+          const query = search.value.trim();
+          item.pageId = 0;
+          item.pageTitle = '';
+          clearTimeout(searchTimer);
+          options.hidden = true;
+          if (query.length < 2) return;
+          searchTimer = setTimeout(async () => {
+            const requestId = ++requestCounter;
+            try {
+              const endpoint = root.dataset.pageSearchUrl;
+              if (!endpoint) return;
+              const url = endpoint + (endpoint.includes('?') ? '&' : '?') +
+                'q=' + encodeURIComponent(query);
+              const response = await fetch(url, { credentials: 'same-origin' });
+              if (!response.ok) throw Error('Page lookup failed');
+              const results = await response.json();
+              if (requestId !== requestCounter || search.value.trim() !== query) return;
+              options.replaceChildren();
+              for (const page of results) {
+                options.add(new Option(page.title + ' — ' + page.path, String(page.id)));
+                options.lastElementChild.dataset.pageTitle = page.title;
+              }
+              options.hidden = results.length === 0;
+            } catch {
+              options.hidden = true;
+            }
+          }, 200);
+        });
+        options.addEventListener('change', () => {
+          const choice = options.selectedOptions[0];
+          if (!choice) return;
+          item.pageId = Number(choice.value);
+          item.pageTitle = choice.dataset.pageTitle || choice.textContent;
+          markChanged();
+        });
+        section.append(pickerLabel, search, options);
       }
       if (item.type === 'url') field('External URL', 'url', item.url, v => item.url = v);
       if (item.type !== 'heading') {
