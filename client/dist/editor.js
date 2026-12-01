@@ -26,21 +26,15 @@
     const collapsed = new Set();
 
     let saving = false;
-    // Keep the real Silverstripe FormAction in its native bottom toolbar.
-    // Intercept its click before entwine's default AJAX form submission; our
-    // JSON save returns the canonical state required to clear MODIFIED badges.
-    const saveAction = form.querySelector('[name="action_saveMenuState"]');
-    if (saveAction) {
-      saveAction.addEventListener('click', event => {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        saveAll();
-      }, true);
-    }
-    // One native LinkField at a time. PHP binds each field to its persisted
-    // MenuItem record; React owns the HTML while that item is selected.
+    let changeVersion = 0;
+    let savedVersion = 0;
+    let saveTimer = null;
+    let saveError = '';
+    let publishTimer = null;
+    let publishInFlight = false;
+    let linkPublishPending = false;
+    // A single native LinkField is mounted for the selected persisted owner.
     const linkHost = root.querySelector('[data-mm-link-target]');
-    const touchedLinks = new Set();
     let loadedLinkItem = null;
     let linkRequest = 0;
     let linkObserver = null;
@@ -50,7 +44,49 @@
       loadedLinkItem = null;
       linkObserver?.disconnect();
       linkObserver = null;
+      clearTimeout(publishTimer);
+      linkPublishPending = false;
       linkHost?.replaceChildren();
+    }
+
+    function queueLinkPublish(itemId) {
+      if (!itemId || itemId < 1) return;
+      clearTimeout(publishTimer);
+      publishTimer = setTimeout(() => publishLink(itemId), 350);
+    }
+
+    async function publishLink(itemId) {
+      if (publishInFlight) {
+        linkPublishPending = true;
+        return;
+      }
+      publishInFlight = true;
+      try {
+        const body = new FormData(form);
+        body.set('id', String(itemId));
+        const response = await fetch(root.dataset.publishLinkUrl, {
+          method: 'POST', body, credentials: 'same-origin',
+          headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+        });
+        const result = await response.json();
+        if (!response.ok || !result.ok) throw Error(result.error || 'Could not publish link target.');
+        const item = findItem(itemId)?.item;
+        if (item) {
+          item.linkTargetId = Number(result.linkTargetId || 0);
+          item.linkTitle = result.linkTitle || '';
+        }
+        saveError = '';
+        render();
+      } catch (error) {
+        saveError = error.message || 'Could not publish link target.';
+        showError(saveError);
+      } finally {
+        publishInFlight = false;
+        if (linkPublishPending) {
+          linkPublishPending = false;
+          queueLinkPublish(itemId);
+        }
+      }
     }
 
     async function loadLinkField() {
@@ -64,7 +100,7 @@
         if (loadedLinkItem !== item.id) {
           clearLinkField();
           loadedLinkItem = item.id;
-          linkHost.textContent = 'Save all to create this item, then choose its link target.';
+          linkHost.textContent = 'Creating link item…';
         }
         return;
       }
@@ -80,100 +116,106 @@
         if (!response.ok) throw Error('Could not load link editor (HTTP ' + response.status + ').');
         const html = await response.text();
         if (request !== linkRequest) return;
-        // Server-rendered field only, never an additional nested form.
         linkHost.innerHTML = html;
         const input = linkHost.querySelector('input[name="LinkTarget"]');
         if (!input || !linkHost.querySelector('.entwine-linkfield')) {
           throw Error('The CMS did not return a native LinkField.');
         }
-        // LinkField's own entwine handler writes input.value without emitting a
-        // DOM change event; observing its React redraw catches modal saves.
-        const readValue = () => {
-          if (request !== linkRequest) return;
-          const selected = findItem(selectedId)?.item;
-          if (!selected || selected.id !== item.id) return;
+
+        // Native LinkField invokes onChange after a successful modal save,
+        // including when editing an existing link without changing its ID.
+        // Its entwine refresh redraws React content, which we observe without
+        // replacing the React-owned nodes.
+        let userOpenedField = false;
+        linkHost.addEventListener('click', () => { userOpenedField = true; });
+        const inspect = () => {
+          if (request !== linkRequest || !userOpenedField) return;
           const value = Number(input.value || 0);
           if (!Number.isSafeInteger(value) || value < 0) return;
-          if (value !== selected.linkTargetId) {
-            selected.linkTargetId = value;
-            touchedLinks.add(selected.id);
-            markChanged();
-          }
+          const current = findItem(item.id)?.item;
+          if (current) current.linkTargetId = value;
+          queueLinkPublish(item.id);
         };
-        linkObserver = new MutationObserver(readValue);
-        linkObserver.observe(linkHost, { childList: true, subtree: true, characterData: true });
-        input.addEventListener('change', readValue);
-        // LinkField can edit an existing destination without changing its ID.
-        // Mark the item pending publication when its editor is used; cancelling
-        // is harmless, and the ordinary Save all publishes through $owns.
-        linkHost.addEventListener('click', () => {
-          if (!touchedLinks.has(item.id)) {
-            touchedLinks.add(item.id);
-            render();
-          }
-        });
+        linkObserver = new MutationObserver(inspect);
+        linkObserver.observe(linkHost, { childList: true, subtree: true });
+        input.addEventListener('change', inspect);
       } catch (error) {
         if (request === linkRequest) linkHost.textContent = error.message;
       }
     }
 
-    async function saveAll() {
-      if (saving || !dirty()) return;
+    function remapIds(map) {
+      if (!map) return;
+      const get = id => Object.prototype.hasOwnProperty.call(map, String(id)) ?
+        Number(map[String(id)]) : id;
+      for (const menu of working.menus) {
+        menu.id = get(menu.id);
+        const visit = rows => rows.forEach(row => {
+          row.id = get(row.id);
+          visit(row.children);
+        });
+        visit(menu.items);
+      }
+      selectedId = selectedId === null ? null : get(selectedId);
+      movingId = movingId === null ? null : get(movingId);
+      const previous = [...collapsed];
+      collapsed.clear();
+      previous.forEach(id => collapsed.add(get(id)));
+    }
+
+    function scheduleSave(immediate = false) {
+      clearTimeout(saveTimer);
+      if (saving) return;
+      saveTimer = setTimeout(flushSave, immediate ? 0 : 400);
+    }
+
+    async function flushSave() {
+      clearTimeout(saveTimer);
+      if (saving || changeVersion === savedVersion) return;
       saving = true;
+      saveError = '';
       clearError();
-      root.inert = true;
-      render();
-      status('Saving…');
+      renderStatus();
+      const version = changeVersion;
+      // Keep the authoritative hierarchy revision from the last save while
+      // sending a snapshot of the editor state at this exact point.
+      const payload = deepCopy(working);
+      const body = new FormData(form);
+      body.set('MenuState', JSON.stringify(payload));
       try {
-        synchronize();
-        const body = new FormData(form);
-        body.set('MenuState', field.value);
-        body.set('action_saveMenuState', '1');
-        const response = await fetch(form.action, {
-          method: 'POST',
-          body,
-          credentials: 'same-origin',
+        const response = await fetch(root.dataset.menuSaveUrl, {
+          method: 'POST', body, credentials: 'same-origin',
           headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
         });
-        const type = response.headers.get('Content-Type') || '';
-        if (!type.includes('application/json')) {
-          throw Error('The CMS returned an unexpected response (HTTP ' + response.status + '). Your edits have not been cleared.');
+        if (!(response.headers.get('Content-Type') || '').includes('application/json')) {
+          throw Error('The CMS returned an unexpected response (HTTP ' + response.status + ').');
         }
         const result = await response.json();
-        if (!response.ok || !result.ok || !result.state || !Array.isArray(result.state.menus)) {
-          throw Error(result.error || 'Save failed (HTTP ' + response.status + ').');
+        if (!response.ok || !result.ok || !result.state) {
+          throw Error(result.error || 'Automatic save failed (HTTP ' + response.status + ').');
         }
+
+        // Changes may have happened while this request was in flight. Never
+        // replace unsent edits; remap only the newly persisted IDs.
+        remapIds(result.idMap);
+        savedVersion = version;
         original = deepCopy(result.state);
-        working = deepCopy(result.state);
-        selectedId = null;
-        collapsed.clear();
-        if (!working.menus.some(menu => menu.key === activeKey)) {
-          activeKey = working.menus[0]?.key || null;
+        if (changeVersion === version) {
+          working = deepCopy(result.state);
+        } else {
+          working.revision = result.state.revision;
         }
-        nextTemporaryId = -1;
-        touchedLinks.clear();
-        clearLinkField();
+        saveError = '';
         clearError();
-        // Keep Silverstripe's own navigation guard in sync with the authoritative
-        // snapshot. Form inputs are now identical to their saved values.
-        if (window.jQuery && window.jQuery.fn.changetracker) {
-          // reset() only clears classes; it does NOT replace the initial
-          // serialized form state inside changetracker's closure. Recreate the
-          // tracker to establish the new saved JSON as the clean baseline.
-          window.jQuery(form).changetracker('destroy');
-          window.jQuery(form).changetracker();
-        }
-        form.classList.remove('changed');
-        field.classList.remove('changed');
-        status('Menus saved successfully.');
+        synchronize();
       } catch (error) {
-        // Do not replace working/original state on error.
-        showError(error.message || 'Unable to save menus.');
+        // Preserve the unsaved editor state and offer a visible manual retry.
+        saveError = error.message || 'Automatic save failed.';
+        showError(saveError);
       } finally {
         saving = false;
-        root.inert = false;
-        synchronize();
         render();
+        if (!saveError && changeVersion !== savedVersion) scheduleSave(true);
       }
     }
 
@@ -194,22 +236,34 @@
       }
     }
 
-    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     const currentMenu = () => working.menus.find(m => m.key === activeKey);
-    const originalMenu = key => original.menus.find(m => m.key === key);
-    const modified = menu => !same(menu, originalMenu(menu.key)) ||
-      (menu.key === activeKey && touchedLinks.size > 0);
-    const dirty = () => !same(working.menus, original.menus) || touchedLinks.size > 0;
-    const status = message => {
+    const dirty = () => changeVersion !== savedVersion;
+    function renderStatus() {
+      const el = root.querySelector('[data-mm-status]');
+      if (el) el.textContent = saveError ? 'Save failed' :
+        saving ? 'Saving…' : dirty() ? 'Saving shortly…' : 'All changes saved';
+    }
+    function status(message) {
       const el = root.querySelector('[data-mm-status]');
       if (el) el.textContent = message;
-    };
-    function synchronize() {
-      field.value = JSON.stringify(working);
-      field.dispatchEvent(new Event('input', { bubbles: true }));
-      field.dispatchEvent(new Event('change', { bubbles: true }));
-      // Save button is rendered in the sidebar from the working state.
     }
+    function synchronize() {
+      // The hidden state exists solely to initialise this editor; no CMS
+      // change-tracker events are sent because saves happen automatically.
+      field.value = JSON.stringify(working);
+    }
+    function markChanged(immediate = false) {
+      ++changeVersion;
+      synchronize();
+      scheduleSave(immediate);
+      render();
+    }
+    window.addEventListener('beforeunload', event => {
+      if (dirty() || saving || saveError || publishInFlight) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    });
     function eachItem(items, callback, level = 1, parent = null) {
       for (const item of items) {
         callback(item, level, parent);
@@ -241,7 +295,6 @@
       b.addEventListener('click', action);
       return b;
     }
-    function markChanged() { synchronize(); render(); }
     function moveSibling(id, offset) {
       const found = findItem(id);
       if (!found) return;
@@ -544,7 +597,7 @@
         selectedId = null;
         collapsed.clear();
         dialog.close();
-        markChanged();
+        markChanged(true);
       });
       create.classList.add('dd-mm-button-primary');
       actions.append(cancel, create);
@@ -573,11 +626,6 @@
         const tab = document.createElement('button'); tab.type = 'button';
         tab.className = 'dd-mm-tab'; tab.setAttribute('aria-current', String(activeKey === entry.key));
         tab.textContent = entry.title;
-        if (modified(entry)) {
-          const badge = document.createElement('span');
-          badge.className = 'badge status-modified dd-mm-modified';
-          badge.textContent = 'Modified'; tab.append(badge);
-        }
         tab.addEventListener('click', () => { activeKey = entry.key; selectedId = null; collapsed.clear(); render(); });
         const menuRow = document.createElement('div');
         menuRow.className = 'dd-mm-menu-row';
@@ -614,10 +662,15 @@
       const status = document.createElement('p');
       status.className = 'dd-mm-status'; status.dataset.mmStatus = '';
       status.setAttribute('role', 'status');
-      status.textContent = saving ? 'Saving…' : (dirty() ? 'Unsaved changes' : 'All changes saved');
+      status.textContent = saveError ? 'Save failed' : saving ? 'Saving…' :
+        dirty() ? 'Saving shortly…' : 'All changes saved';
       sidebar.append(status);
-      if (saveAction) {
-        saveAction.disabled = saving || !dirty();
+      if (saveError) {
+        sidebar.append(button('Retry save', () => {
+          saveError = '';
+          scheduleSave(true);
+          render();
+        }));
       }
 
       header.replaceChildren();
@@ -635,11 +688,6 @@
       if (menu) {
         const heading = document.createElement('h3');
         heading.textContent = menu.title;
-        if (modified(menu)) {
-          const badge = document.createElement('span');
-          badge.className = 'badge status-modified dd-mm-modified';
-          badge.textContent = 'Modified'; heading.append(' ', badge);
-        }
         const keyInfo = document.createElement('p');
         keyInfo.className = 'dd-mm-key';
         const keyLabel = document.createElement('span'); keyLabel.textContent = 'Menu key: ';
@@ -648,14 +696,14 @@
         header.append(heading, keyInfo);
         const tools = document.createElement('div'); tools.className = 'dd-mm-toolbox';
         tools.append(button('+ Add link', () => {
-          const item = newItem(); menu.items.push(item); selectedId = item.id; markChanged();
+          const item = newItem(); menu.items.push(item); selectedId = item.id; markChanged(true);
         }));
         tools.append(button('+ Add child', () => {
           const found = findItem(selectedId);
           if (!found) return;
           if (found.level >= menu.maxDepth) return alert('Maximum depth reached.');
           const item = newItem(); found.item.children.push(item);
-          collapsed.delete(found.item.id); selectedId = item.id; markChanged();
+          collapsed.delete(found.item.id); selectedId = item.id; markChanged(true);
         }, selectedId === null));
         treeArea.append(tools, renderTree(menu.items, null, 1));
         itemEditor(details);
