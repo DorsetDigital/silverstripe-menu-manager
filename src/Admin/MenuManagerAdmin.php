@@ -12,12 +12,12 @@ use SilverStripe\Control\HTTPResponse;
 use SilverStripe\Core\Injector\Injector;
 use SilverStripe\Forms\FieldList;
 use SilverStripe\Forms\Form;
-use SilverStripe\Forms\FormAction;
 use SilverStripe\Forms\HiddenField;
 use SilverStripe\Forms\LiteralField;
 use SilverStripe\LinkField\Form\LinkField;
 use DorsetDigital\MenuManager\Model\MenuItem;
 use SilverStripe\Security\Permission;
+use SilverStripe\Security\SecurityToken;
 use SilverStripe\View\Requirements;
 
 /**
@@ -32,7 +32,7 @@ class MenuManagerAdmin extends LeftAndMain
     private static string $menu_title = 'Menus';
     private static string $menu_icon_class = 'font-icon-menu';
     private static array $required_permission_codes = ['ADMIN'];
-    private static array $allowed_actions = ['linkTargetField'];
+    private static array $allowed_actions = ['linkTargetField', 'saveMenuState', 'publishLinkTarget'];
 
     public function getEditForm($id = null, $fields = null)
     {
@@ -56,9 +56,7 @@ class MenuManagerAdmin extends LeftAndMain
                 . '<div data-mm-link-target></div>'
                 . '</div></div></section></div></div>')
         );
-        $actions = FieldList::create(
-            FormAction::create('saveMenuState', 'Save all')->addExtraClass('btn btn-primary')
-        );
+        $actions = FieldList::create();
 
         $form = Form::create($this, 'EditForm', $fields, $actions);
         $form->addExtraClass('cms-edit-form dd-mm-form');
@@ -66,33 +64,52 @@ class MenuManagerAdmin extends LeftAndMain
         return $form;
     }
 
-    /**
-     * This is still a protected Silverstripe FormAction. The editor submits
-     * its SecurityID and MenuState via fetch and receives a canonical snapshot.
-     * On failure the browser keeps the unsaved edits untouched.
-     */
-    public function saveMenuState(array $data, Form $form): HTTPResponse
+    /** Save the queued hierarchy snapshot using the CMS security token. */
+    public function saveMenuState(HTTPRequest $request): HTTPResponse
     {
         if (!Permission::check('ADMIN')) {
             return $this->jsonResponse(['ok' => false, 'error' => 'Permission denied.'], 403);
         }
 
+        if (!SecurityToken::inst()->checkRequest($request)) {
+            return $this->jsonResponse(['ok' => false, 'error' => 'Invalid security token.'], 400);
+        }
+
         try {
-            $state = json_decode((string) ($data['MenuState'] ?? ''), true, 512, JSON_THROW_ON_ERROR);
+            $state = json_decode((string) ($request->postVar('MenuState') ?? ''), true, 512, JSON_THROW_ON_ERROR);
             if (!is_array($state)) {
                 throw new DomainException('Invalid menu data.');
             }
             $service = Injector::inst()->get(MenuStateService::class);
-            $service->save($state);
+            $idMap = $service->save($state);
 
-            // This includes real persisted IDs and the new concurrency revision.
-            return $this->jsonResponse(['ok' => true, 'state' => $service->snapshot()]);
+            return $this->jsonResponse(['ok' => true, 'state' => $service->snapshot(), 'idMap' => $idMap]);
         } catch (\JsonException $e) {
             return $this->jsonResponse(['ok' => false, 'error' => 'Invalid menu JSON.'], 422);
         } catch (DomainException $e) {
             $status = str_contains($e->getMessage(), 'changed since you opened') ? 409 : 422;
             return $this->jsonResponse(['ok' => false, 'error' => $e->getMessage()], $status);
         }
+    }
+
+    /** Publish a LinkField modal edit immediately, including an unchanged link ID. */
+    public function publishLinkTarget(HTTPRequest $request): HTTPResponse
+    {
+        if (!Permission::check('ADMIN')) {
+            return $this->jsonResponse(['ok' => false, 'error' => 'Permission denied.'], 403);
+        }
+        if (!SecurityToken::inst()->checkRequest($request)) {
+            return $this->jsonResponse(['ok' => false, 'error' => 'Invalid security token.'], 400);
+        }
+        $id = filter_var($request->postVar('id'), FILTER_VALIDATE_INT);
+        $item = $id && $id > 0 ? MenuItem::get()->byID($id) : null;
+        if (!$item || !$item->canEdit()) {
+            return $this->jsonResponse(['ok' => false, 'error' => 'Menu item not found.'], 404);
+        }
+        // LinkField itself owns the LinkTarget relation and its modal save.
+        // publishRecursive follows $owns, making that saved draft live.
+        $item->publishRecursive();
+        return $this->jsonResponse(['ok' => true]);
     }
 
     private function jsonResponse(array $payload, int $status = 200): HTTPResponse
