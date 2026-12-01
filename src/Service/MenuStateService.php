@@ -8,7 +8,6 @@ use DorsetDigital\MenuManager\Model\Menu;
 use DorsetDigital\MenuManager\Model\MenuItem;
 use DomainException;
 use RuntimeException;
-use SilverStripe\LinkField\Models\Link;
 use SilverStripe\ORM\DB;
 
 /**
@@ -66,6 +65,20 @@ class MenuStateService
 
     private function revision(array $menus): string
     {
+        // LinkField edits its owned records independently of the JSON hierarchy.
+        // Do not treat its LinkTarget ID as a competing hierarchy revision:
+        // changing the link should not block an unrelated menu save.
+        $stripLinkIds = function (array $rows) use (&$stripLinkIds): array {
+            foreach ($rows as &$row) {
+                unset($row['linkTargetId']);
+                $row['children'] = $stripLinkIds($row['children']);
+            }
+            return $rows;
+        };
+        foreach ($menus as &$menu) {
+            $menu['items'] = $stripLinkIds($menu['items']);
+        }
+        unset($menu);
         return hash('sha256', json_encode($menus, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
     }
 
@@ -143,15 +156,10 @@ class MenuStateService
             $item->ParentID = $parentId;
             $item->Title = $row['title'];
             $item->LinkType = $row['type'];
-            $item->LinkTargetID = $row['type'] === 'link' ? $row['linkTargetId'] : 0;
-            // Links must belong to the same persisted menu item. An existing
-            // link cannot be transferred or forged by submitting its ID.
-            if ($item->LinkTargetID) {
-                $link = Link::get()->byID($item->LinkTargetID);
-                if (!$link || (int) $link->OwnerID !== (int) $item->ID
-                    || $link->OwnerClass !== MenuItem::class || $link->OwnerRelation !== 'LinkTarget') {
-                    throw new DomainException('This link does not belong to the selected menu item.');
-                }
+            // LinkField itself owns LinkTargetID and updates the real MenuItem
+            // when its modal saves. Never overwrite that ID with stale JSON.
+            if ($row['type'] === 'heading') {
+                $item->LinkTargetID = 0;
             }
             $item->Sort = $position + 1;
             $item->write();
