@@ -16,6 +16,7 @@ use SilverStripe\Forms\Form;
 use SilverStripe\Forms\FormAction;
 use SilverStripe\Forms\HiddenField;
 use SilverStripe\Forms\LiteralField;
+use SilverStripe\Forms\TreeDropdownField;
 use SilverStripe\Security\Permission;
 use SilverStripe\View\Requirements;
 
@@ -43,10 +44,16 @@ class MenuManagerAdmin extends LeftAndMain
             HiddenField::create('MenuState', '', json_encode($state, JSON_THROW_ON_ERROR)),
             LiteralField::create('MenuManagerRoot', '<div class="dd-menu-manager" data-menu-manager data-page-search-url="'
                 . htmlspecialchars($this->Link('searchPages'), ENT_QUOTES, 'UTF-8') . '">'
-                . '<p>Loading the menu editor…</p></div>')
+                . '<p>Loading the menu editor…</p></div>'),
+            // One native field is shared by the currently selected menu item.
+            // The JS editor moves its field holder into the details panel.
+            LiteralField::create('PagePickerStart', '<div data-mm-page-picker-holder hidden>'),
+            TreeDropdownField::create('MenuItemPageID', 'Internal page', SiteTree::class)
+                ->setHasEmptyDefault(true),
+            LiteralField::create('PagePickerEnd', '</div>')
         );
         $actions = FieldList::create(
-            FormAction::create('saveMenuState', 'Save all')->addExtraClass('btn-primary')
+            FormAction::create('saveMenuState', 'Save all')->addExtraClass('btn btn-primary')
         );
 
         $form = Form::create($this, 'EditForm', $fields, $actions);
