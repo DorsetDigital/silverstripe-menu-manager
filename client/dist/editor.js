@@ -99,6 +99,7 @@
         publishing.delete(itemId);
         if (republish.delete(itemId)) queueLinkPublish(itemId);
         renderStatus();
+        clearNativeDirtyState();
       }
     }
 
@@ -134,6 +135,9 @@
         if (!input || !linkHost.querySelector('.entwine-linkfield')) {
           throw Error('The CMS did not return a native LinkField.');
         }
+        // LinkField persists its own owner relation and is published separately.
+        // It must not mark our auto-saving parent CMS form as unsaved.
+        input.classList.add('no-change-track');
 
         // Native LinkField invokes onChange after a successful modal save,
         // including when editing an existing link without changing its ID.
@@ -229,6 +233,7 @@
         saving = false;
         render();
         if (!saveError && changeVersion !== savedVersion) scheduleSave(true);
+        clearNativeDirtyState();
       }
     }
 
@@ -251,6 +256,18 @@
 
     const currentMenu = () => working.menus.find(m => m.key === activeKey);
     const dirty = () => changeVersion !== savedVersion;
+    function clearNativeDirtyState() {
+      if (dirty() || saving || saveError || publishing.size || publishTimers.size || failedPublish.size) {
+        return;
+      }
+      // CMS navigation uses Silverstripe's changetracker; auto-managed fields
+      // are excluded, but reset any 'dirty' signal raised by native LinkField.
+      const $form = window.jQuery && window.jQuery(form);
+      if ($form?.data('changetracker')) {
+        $form.changetracker('reset');
+      }
+      form.classList.remove('changed');
+    }
     function renderStatus() {
       const el = root.querySelector('[data-mm-status]');
       if (el) el.textContent = saveError ? 'Save failed' :
