@@ -82,6 +82,13 @@
           item.linkTargetId = Number(result.linkTargetId || 0);
           item.linkTitle = result.linkTitle || '';
         }
+        // Publishing changes the version state on the server, but the mounted
+        // LinkField still displays the data it fetched while the link was Draft.
+        // Refresh only after publish succeeds, and only for the same selected
+        // owner. The existing load path builds a new field with fresh Live state.
+        if (selectedId === itemId && loadedLinkItem === itemId) {
+          clearLinkField();
+        }
         render();
       } catch (error) {
         saveError = error.message || 'Could not publish link target.';
