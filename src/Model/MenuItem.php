@@ -7,6 +7,10 @@ namespace DorsetDigital\MenuManager\Model;
 use SilverStripe\CMS\Model\SiteTree;
 use SilverStripe\ORM\DataObject;
 use SilverStripe\Core\Validation\ValidationResult;
+use SilverStripe\Forms\FieldList;
+use SilverStripe\LinkField\Form\LinkField;
+use SilverStripe\LinkField\Models\Link;
+use SilverStripe\Security\Permission;
 
 class MenuItem extends DataObject
 {
@@ -24,6 +28,9 @@ class MenuItem extends DataObject
         'Menu' => Menu::class,
         'Parent' => self::class,
         'Page' => SiteTree::class,
+        // Proof of the native LinkField owner form; old link fields remain
+        // temporarily so the existing editor continues working on main.
+        'Link' => Link::class,
     ];
 
     private static array $has_many = [
@@ -31,6 +38,40 @@ class MenuItem extends DataObject
     ];
 
     private static string $default_sort = 'Sort ASC, ID ASC';
+
+    /**
+     * Native record-backed link editor for the proof-of-integration screen.
+     * LinkField requires the Form to be loaded from this MenuItem record.
+     */
+    public function getCMSFields(): FieldList
+    {
+        $fields = parent::getCMSFields();
+        $fields->removeByName(['Link', 'LinkID', 'MenuID', 'ParentID', 'PageID',
+            'ExternalURL', 'OpenInNew', 'Sort', 'Children']);
+
+        $fields->addFieldToTab('Root.Main', LinkField::create('Link', 'Link destination'));
+        return $fields;
+    }
+
+    public function canView($member = null): bool
+    {
+        return Permission::check('ADMIN', 'any', $member);
+    }
+
+    public function canEdit($member = null): bool
+    {
+        return Permission::check('ADMIN', 'any', $member);
+    }
+
+    public function canCreate($member = null, $context = []): bool
+    {
+        return Permission::check('ADMIN', 'any', $member);
+    }
+
+    public function canDelete($member = null): bool
+    {
+        return Permission::check('ADMIN', 'any', $member);
+    }
 
     public function getNavigationTitle(): string
     {
