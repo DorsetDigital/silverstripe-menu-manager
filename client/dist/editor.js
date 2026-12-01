@@ -366,6 +366,14 @@
           mod.textContent = 'Modified'; header.append(' ', mod);
         }
         content.append(header);
+        const keyInfo = document.createElement('p');
+        keyInfo.className = 'dd-mm-key';
+        const keyLabel = document.createElement('span');
+        keyLabel.textContent = 'Menu key: ';
+        const keyValue = document.createElement('code');
+        keyValue.textContent = menu.key;
+        keyInfo.append(keyLabel, keyValue);
+        content.append(keyInfo);
         const tools = document.createElement('div'); tools.className = 'dd-mm-toolbox';
         tools.append(button('+ Add link', () => {
           const item = newItem(); menu.items.push(item); selectedId = item.id; markChanged();
