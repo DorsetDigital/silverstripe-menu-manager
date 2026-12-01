@@ -13,6 +13,10 @@ A reusable, CMS 6-only hierarchical menu manager for Silverstripe.
 - Consistent Silverstripe admin appearance, per-menu Modified indicators and a shared unsaved-changes warning.
 - Frontend-independent PHP and SSViewer read APIs.
 
+## Menu keys
+
+Each menu has an editor-facing title and a unique, stable **menu key**. The key appears read-only at the top of the menu editor and is used by templates and other consumers. Keys begin with a lowercase letter and can contain lowercase letters, digits, hyphens and underscores. New menus suggest a key based on the title; editors can change it during creation. Renaming the menu title does not change its key.
+
 ## Intended template API
 
 ```ss
