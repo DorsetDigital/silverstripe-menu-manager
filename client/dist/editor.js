@@ -30,9 +30,10 @@
     let savedVersion = 0;
     let saveTimer = null;
     let saveError = '';
-    let publishTimer = null;
-    let publishInFlight = false;
-    let linkPublishPending = false;
+    const publishTimers = new Map();
+    const publishing = new Set();
+    const republish = new Set();
+    const failedPublish = new Set();
     // A single native LinkField is mounted for the selected persisted owner.
     const linkHost = root.querySelector('[data-mm-link-target]');
     let loadedLinkItem = null;
@@ -44,23 +45,28 @@
       loadedLinkItem = null;
       linkObserver?.disconnect();
       linkObserver = null;
-      clearTimeout(publishTimer);
-      linkPublishPending = false;
+      // Publishing is independent of the selected field. Switching items
+      // must not cancel the publication of a link just saved in its modal.
       linkHost?.replaceChildren();
     }
 
     function queueLinkPublish(itemId) {
       if (!itemId || itemId < 1) return;
-      clearTimeout(publishTimer);
-      publishTimer = setTimeout(() => publishLink(itemId), 350);
+      clearTimeout(publishTimers.get(itemId));
+      publishTimers.set(itemId, setTimeout(() => {
+        publishTimers.delete(itemId);
+        publishLink(itemId);
+      }, 400));
+      renderStatus();
     }
 
     async function publishLink(itemId) {
-      if (publishInFlight) {
-        linkPublishPending = true;
+      if (publishing.has(itemId)) {
+        republish.add(itemId);
         return;
       }
-      publishInFlight = true;
+      publishing.add(itemId);
+      renderStatus();
       try {
         const body = new FormData(form);
         body.set('id', String(itemId));
@@ -70,22 +76,22 @@
         });
         const result = await response.json();
         if (!response.ok || !result.ok) throw Error(result.error || 'Could not publish link target.');
+        failedPublish.delete(itemId);
         const item = findItem(itemId)?.item;
         if (item) {
           item.linkTargetId = Number(result.linkTargetId || 0);
           item.linkTitle = result.linkTitle || '';
         }
-        saveError = '';
         render();
       } catch (error) {
         saveError = error.message || 'Could not publish link target.';
         showError(saveError);
+        // Retried by the visible retry action, not a silent retry loop.
+        failedPublish.add(itemId);
       } finally {
-        publishInFlight = false;
-        if (linkPublishPending) {
-          linkPublishPending = false;
-          queueLinkPublish(itemId);
-        }
+        publishing.delete(itemId);
+        if (republish.delete(itemId)) queueLinkPublish(itemId);
+        renderStatus();
       }
     }
 
@@ -241,7 +247,8 @@
     function renderStatus() {
       const el = root.querySelector('[data-mm-status]');
       if (el) el.textContent = saveError ? 'Save failed' :
-        saving ? 'Saving…' : dirty() ? 'Saving shortly…' : 'All changes saved';
+        saving || publishing.size || publishTimers.size ? 'Saving…' :
+        dirty() ? 'Saving shortly…' : 'All changes saved';
     }
     function status(message) {
       const el = root.querySelector('[data-mm-status]');
@@ -259,7 +266,7 @@
       render();
     }
     window.addEventListener('beforeunload', event => {
-      if (dirty() || saving || saveError || publishInFlight) {
+      if (dirty() || saving || saveError || publishing.size || publishTimers.size || failedPublish.size) {
         event.preventDefault();
         event.returnValue = '';
       }
@@ -662,13 +669,16 @@
       const status = document.createElement('p');
       status.className = 'dd-mm-status'; status.dataset.mmStatus = '';
       status.setAttribute('role', 'status');
-      status.textContent = saveError ? 'Save failed' : saving ? 'Saving…' :
+      status.textContent = saveError ? 'Save failed' :
+        saving || publishing.size || publishTimers.size ? 'Saving…' :
         dirty() ? 'Saving shortly…' : 'All changes saved';
       sidebar.append(status);
       if (saveError) {
         sidebar.append(button('Retry save', () => {
           saveError = '';
-          scheduleSave(true);
+          for (const itemId of failedPublish) queueLinkPublish(itemId);
+          if (dirty()) scheduleSave(true);
+          clearError();
           render();
         }));
       }
