@@ -34,12 +34,29 @@
       url: 'MenuItemExternalURL',
       newTab: 'MenuItemOpenInNew'
     };
+    // TreeDropdownField is hydrated by Silverstripe into a React widget. Its
+    // original hidden input is replaced during hydration, so identify the
+    // persistent widget root instead of caching the input element.
+    const treePicker = form.querySelector('.TreeDropdownField');
     const controls = Object.fromEntries(Object.entries(fieldNames).map(([key, name]) =>
-      [key, key === 'newTab'
+      [key, key === 'pageId' ? treePicker : key === 'newTab'
         ? form.querySelector('input[type="checkbox"][name="' + name + '"]')
         : form.querySelector('[name="' + name + '"]')]));
     const fieldHolders = Object.fromEntries(Object.entries(controls).map(([key, input]) =>
       [key, input?.closest('.field') || input?.closest('.form-group') || input?.parentElement || null]));
+    function getTreeValue() {
+      if (!treePicker || !window.jQuery) return 0;
+      const widget = window.jQuery(treePicker).entwine('ss');
+      return Number(widget.getValue()) || 0;
+    }
+    function setTreeValue(id) {
+      if (!treePicker || !window.jQuery) return;
+      const widget = window.jQuery(treePicker).entwine('ss');
+      const nextId = Number(id) || 0;
+      if (getTreeValue() === nextId) return;
+      widget.setValue(nextId || '');
+      widget.refresh();
+    }
     // Only MenuState is authoritative for CMS change tracking. These reusable
     // native fields display the selected item and must not independently dirty
     // the CMS form merely when switching selection.
@@ -47,6 +64,12 @@
       holder?.querySelectorAll('input, select, textarea').forEach(input =>
         input.classList.add('no-change-track'));
     }
+    // React can replace the tree's input after initialisation. Prevent those
+    // transient controls from making the shared form appear permanently dirty.
+    treePicker?.addEventListener('change', event => {
+      event.stopPropagation();
+      readControlChange('pageId');
+    });
     let syncingControls = false;
     function setControls(item) {
       syncingControls = true;
@@ -54,14 +77,7 @@
       if (controls.type) controls.type.value = item.type || 'heading';
       if (controls.url) controls.url.value = item.url || '';
       if (controls.newTab) controls.newTab.checked = !!item.openInNew;
-      if (controls.pageId) {
-        const value = item.pageId ? String(item.pageId) : '';
-        if (controls.pageId.value !== value) {
-          controls.pageId.value = value;
-          controls.pageId.dispatchEvent(new Event('input', { bubbles: true }));
-          controls.pageId.dispatchEvent(new Event('change', { bubbles: true }));
-        }
-      }
+      setTreeValue(item.pageId);
       syncingControls = false;
     }
     function readControlChange(key) {
@@ -76,7 +92,7 @@
         item.url = '';
       }
       if (key === 'pageId') {
-        item.pageId = Number(controls.pageId.value) || 0;
+        item.pageId = getTreeValue();
         item.pageTitle = '';
       }
       if (key === 'url') item.url = controls.url.value;
@@ -84,7 +100,9 @@
       markChanged();
     }
     for (const [key, input] of Object.entries(controls)) {
-      if (!input) continue;
+      if (!input || key === 'pageId') continue;
+      // The tree component dispatches change from its dynamically rendered
+      // inner input, which bubbles through this stable outer element.
       input.addEventListener('change', () => readControlChange(key));
     }
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -346,7 +364,9 @@
       name.dataset.mmNewMenuName = '';
       name.type = 'text';
       name.maxLength = 255;
-      name.required = true;
+      // Do not set native "required" here: this dialog lives inside the CMS
+      // save form and a closed dialog's input is not focusable for validation.
+      // The Create menu handler validates the name inline.
       name.autocomplete = 'off';
 
       const keyLabel = document.createElement('label');
