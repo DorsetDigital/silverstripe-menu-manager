@@ -14,12 +14,8 @@ use SilverStripe\Core\Injector\Injector;
 use SilverStripe\Forms\FieldList;
 use SilverStripe\Forms\Form;
 use SilverStripe\Forms\FormAction;
-use SilverStripe\Forms\TextField;
-use SilverStripe\Forms\DropdownField;
-use SilverStripe\Forms\CheckboxField;
 use SilverStripe\Forms\HiddenField;
 use SilverStripe\Forms\LiteralField;
-use SilverStripe\Forms\TreeDropdownField;
 use SilverStripe\Security\Permission;
 use SilverStripe\View\Requirements;
 
@@ -45,30 +41,17 @@ class MenuManagerAdmin extends LeftAndMain
         $state = Injector::inst()->get(MenuStateService::class)->snapshot();
         $fields = FieldList::create(
             HiddenField::create('MenuState', '', json_encode($state, JSON_THROW_ON_ERROR)),
-            // Keep the native fields inside a stable DOM subtree. Silverstripe's
-            // TreeDropdownField is React-backed and must not be detached/recreated
-            // when switching menu items or editing the menu tree.
-            LiteralField::create('MenuManagerStart', '<div class="dd-menu-manager" data-menu-manager>'
+            LiteralField::create('MenuManagerRoot',
+                '<div class="dd-menu-manager" data-menu-manager data-page-search-url="'
+                . htmlspecialchars($this->Link('searchPages'), ENT_QUOTES, 'UTF-8') . '">'
                 . '<div class="dd-mm-layout">'
                 . '<aside class="dd-mm-sidebar"></aside>'
                 . '<section class="dd-mm-content">'
                 . '<div data-mm-menu-header></div>'
                 . '<div class="dd-mm-workspace">'
                 . '<div class="dd-mm-tree-panel"></div>'
-                . '<div class="dd-mm-details-panel">'
-                . '<div data-mm-item-editor-intro></div>'
-                . '<div data-mm-item-fields-holder hidden>'),
-            TextField::create('MenuItemTitle', 'Label')->addExtraClass('no-change-track'),
-            DropdownField::create('MenuItemLinkType', 'Link type', [
-                'heading' => 'Heading only',
-                'page' => 'Internal page',
-                'url' => 'External URL',
-            ])->addExtraClass('no-change-track'),
-            TreeDropdownField::create('MenuItemPageID', 'Internal page', SiteTree::class)
-                ->setHasEmptyDefault(true)->addExtraClass('no-change-track'),
-            TextField::create('MenuItemExternalURL', 'External URL')->addExtraClass('no-change-track'),
-            CheckboxField::create('MenuItemOpenInNew', 'Open in new tab')->addExtraClass('no-change-track'),
-            LiteralField::create('MenuManagerEnd', '</div></div></div></section></div></div>')
+                . '<div class="dd-mm-details-panel"></div>'
+                . '</div></section></div></div>')
         );
         $actions = FieldList::create(
             FormAction::create('saveMenuState', 'Save all')->addExtraClass('btn btn-primary')
@@ -80,10 +63,15 @@ class MenuManagerAdmin extends LeftAndMain
         return $form;
     }
 
-    public function saveMenuState(array $data, Form $form)
+    /**
+     * This is still a protected Silverstripe FormAction. The editor submits
+     * its SecurityID and MenuState via fetch and receives a canonical snapshot.
+     * On failure the browser keeps the unsaved edits untouched.
+     */
+    public function saveMenuState(array $data, Form $form): HTTPResponse
     {
         if (!Permission::check('ADMIN')) {
-            return $this->httpError(403, 'Permission denied');
+            return $this->jsonResponse(['ok' => false, 'error' => 'Permission denied.'], 403);
         }
 
         try {
@@ -91,14 +79,26 @@ class MenuManagerAdmin extends LeftAndMain
             if (!is_array($state)) {
                 throw new DomainException('Invalid menu data.');
             }
-            Injector::inst()->get(MenuStateService::class)->save($state);
-            $form->sessionMessage('Menus saved successfully.', 'good');
-        } catch (\JsonException | DomainException $e) {
-            $form->sessionMessage($e->getMessage(), 'bad');
-        }
+            $service = Injector::inst()->get(MenuStateService::class);
+            $service->save($state);
 
-        return $this->redirectBack();
+            // This includes real persisted IDs and the new concurrency revision.
+            return $this->jsonResponse(['ok' => true, 'state' => $service->snapshot()]);
+        } catch (\JsonException $e) {
+            return $this->jsonResponse(['ok' => false, 'error' => 'Invalid menu JSON.'], 422);
+        } catch (DomainException $e) {
+            $status = str_contains($e->getMessage(), 'changed since you opened') ? 409 : 422;
+            return $this->jsonResponse(['ok' => false, 'error' => $e->getMessage()], $status);
+        }
     }
+
+    private function jsonResponse(array $payload, int $status = 200): HTTPResponse
+    {
+        return HTTPResponse::create(json_encode($payload, JSON_THROW_ON_ERROR), $status)
+            ->addHeader('Content-Type', 'application/json; charset=utf-8')
+            ->addHeader('Cache-Control', 'no-store');
+    }
+
     /**
      * Small permission-protected search endpoint for the internal page picker.
      * The editor never needs to download the whole SiteTree.
@@ -110,21 +110,35 @@ class MenuManagerAdmin extends LeftAndMain
         }
 
         $query = trim((string) $request->getVar('q'));
-        if (mb_strlen($query) < 2 || mb_strlen($query) > 100) {
-            return HTTPResponse::create('[]')->addHeader('Content-Type', 'application/json');
+        if (mb_strlen($query) > 100 || ($query !== '' && mb_strlen($query) < 2)) {
+            return $this->jsonResponse([]);
+        }
+
+        // Browse immediate children or search pages by title, without loading
+        // the entire SiteTree into the editor on every selection.
+        if ($query !== '') {
+            $pages = SiteTree::get()->filter('Title:PartialMatch', $query)
+                ->sort('Title ASC')->limit(50);
+        } else {
+            $parentID = filter_var($request->getVar('parent') ?? 0, FILTER_VALIDATE_INT);
+            if ($parentID === false || $parentID < 0) {
+                return $this->jsonResponse(['error' => 'Invalid parent.'], 422);
+            }
+            $pages = SiteTree::get()->filter('ParentID', $parentID)
+                ->sort('Sort ASC')->limit(100);
         }
 
         $results = [];
-        foreach (SiteTree::get()->filter('Title:PartialMatch', $query)->limit(30) as $page) {
+        foreach ($pages as $page) {
             $results[] = [
                 'id' => (int) $page->ID,
                 'title' => (string) ($page->MenuTitle ?: $page->Title),
                 'path' => (string) $page->Link(),
+                'hasChildren' => (bool) $page->Children()->exists(),
             ];
         }
 
-        return HTTPResponse::create(json_encode($results, JSON_THROW_ON_ERROR))
-            ->addHeader('Content-Type', 'application/json');
+        return $this->jsonResponse($results);
     }
 
 }

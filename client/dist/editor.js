@@ -25,90 +25,86 @@
     let nextTemporaryId = -1;
     const collapsed = new Set();
 
-    const saveButton = form.querySelector('[name="action_saveMenuState"]');
-    const nativeFieldHost = form.querySelector('[data-mm-item-fields-holder]');
-    const fieldNames = {
-      title: 'MenuItemTitle',
-      type: 'MenuItemLinkType',
-      pageId: 'MenuItemPageID',
-      url: 'MenuItemExternalURL',
-      newTab: 'MenuItemOpenInNew'
-    };
-    // TreeDropdownField is hydrated by Silverstripe into a React widget. Its
-    // original hidden input is replaced during hydration, so identify the
-    // persistent widget root instead of caching the input element.
-    const treePicker = form.querySelector('.TreeDropdownField');
-    const controls = Object.fromEntries(Object.entries(fieldNames).map(([key, name]) =>
-      [key, key === 'pageId' ? treePicker : key === 'newTab'
-        ? form.querySelector('input[type="checkbox"][name="' + name + '"]')
-        : form.querySelector('[name="' + name + '"]')]));
-    const fieldHolders = Object.fromEntries(Object.entries(controls).map(([key, input]) =>
-      [key, input?.closest('.field') || input?.closest('.form-group') || input?.parentElement || null]));
-    function getTreeValue() {
-      if (!treePicker || !window.jQuery) return 0;
-      const widget = window.jQuery(treePicker).entwine('ss');
-      return Number(widget.getValue()) || 0;
-    }
-    function setTreeValue(id) {
-      if (!treePicker || !window.jQuery) return;
-      const widget = window.jQuery(treePicker).entwine('ss');
-      const nextId = Number(id) || 0;
-      if (getTreeValue() === nextId) return;
-      widget.setValue(nextId || '');
-      widget.refresh();
-    }
-    // Only MenuState is authoritative for CMS change tracking. These reusable
-    // native fields display the selected item and must not independently dirty
-    // the CMS form merely when switching selection.
-    for (const holder of Object.values(fieldHolders)) {
-      holder?.querySelectorAll('input, select, textarea').forEach(input =>
-        input.classList.add('no-change-track'));
-    }
-    // React can replace the tree's input after initialisation. Prevent those
-    // transient controls from making the shared form appear permanently dirty.
-    if (treePicker && window.jQuery) {
-      // Silverstripe emits jQuery's synthetic change from the React widget.
-      // Delegate from the stable root, not a transient inner input.
-      window.jQuery(treePicker).on('change.ddMenuManager', 'input', event => {
-        event.stopPropagation();
-        readControlChange('pageId');
-      });
-    }
-    let syncingControls = false;
-    function setControls(item) {
-      syncingControls = true;
-      if (controls.title) controls.title.value = item.title || '';
-      if (controls.type) controls.type.value = item.type || 'heading';
-      if (controls.url) controls.url.value = item.url || '';
-      if (controls.newTab) controls.newTab.checked = !!item.openInNew;
-      setTreeValue(item.pageId);
-      syncingControls = false;
-    }
-    function readControlChange(key) {
-      if (syncingControls) return;
-      const item = findItem(selectedId)?.item;
-      if (!item) return;
-      if (key === 'title') item.title = controls.title.value;
-      if (key === 'type') {
-        item.type = controls.type.value;
-        item.pageId = 0;
-        item.pageTitle = '';
-        item.url = '';
+    let saving = false;
+    let nextPageRequest = 0;
+    const pageTrail = [];
+    let pageTarget = null;
+
+    async function saveAll() {
+      if (saving || !dirty()) return;
+      saving = true;
+      clearError();
+      root.inert = true;
+      render();
+      status('Saving…');
+      try {
+        synchronize();
+        const body = new FormData(form);
+        body.set('MenuState', field.value);
+        body.set('action_saveMenuState', '1');
+        const response = await fetch(form.action, {
+          method: 'POST',
+          body,
+          credentials: 'same-origin',
+          headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+        });
+        const type = response.headers.get('Content-Type') || '';
+        if (!type.includes('application/json')) {
+          throw Error('The CMS returned an unexpected response (HTTP ' + response.status + '). Your edits have not been cleared.');
+        }
+        const result = await response.json();
+        if (!response.ok || !result.ok || !result.state || !Array.isArray(result.state.menus)) {
+          throw Error(result.error || 'Save failed (HTTP ' + response.status + ').');
+        }
+        original = deepCopy(result.state);
+        working = deepCopy(result.state);
+        selectedId = null;
+        collapsed.clear();
+        if (!working.menus.some(menu => menu.key === activeKey)) {
+          activeKey = working.menus[0]?.key || null;
+        }
+        nextTemporaryId = -1;
+        clearError();
+        // Keep Silverstripe's own navigation guard in sync with the authoritative
+        // snapshot. Form inputs are now identical to their saved values.
+        if (window.jQuery && window.jQuery.fn.changetracker) {
+          // reset() only clears classes; it does NOT replace the initial
+          // serialized form state inside changetracker's closure. Recreate the
+          // tracker to establish the new saved JSON as the clean baseline.
+          window.jQuery(form).changetracker('destroy');
+          window.jQuery(form).changetracker();
+        }
+        form.classList.remove('changed');
+        field.classList.remove('changed');
+        status('Menus saved successfully.');
+      } catch (error) {
+        // Do not replace working/original state on error.
+        showError(error.message || 'Unable to save menus.');
+      } finally {
+        saving = false;
+        root.inert = false;
+        synchronize();
+        render();
       }
-      if (key === 'pageId') {
-        item.pageId = getTreeValue();
-        item.pageTitle = '';
+    }
+
+    function showError(message) {
+      const banner = root.querySelector('[data-mm-error]');
+      if (banner) {
+        banner.textContent = message;
+        banner.hidden = false;
       }
-      if (key === 'url') item.url = controls.url.value;
-      if (key === 'newTab') item.openInNew = controls.newTab.checked;
-      markChanged();
+      status('Save failed — changes not saved');
     }
-    for (const [key, input] of Object.entries(controls)) {
-      if (!input || key === 'pageId') continue;
-      // The tree component dispatches change from its dynamically rendered
-      // inner input, which bubbles through this stable outer element.
-      input.addEventListener('change', () => readControlChange(key));
+
+    function clearError() {
+      const banner = root.querySelector('[data-mm-error]');
+      if (banner) {
+        banner.textContent = '';
+        banner.hidden = true;
+      }
     }
+
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     const currentMenu = () => working.menus.find(m => m.key === activeKey);
     const originalMenu = key => original.menus.find(m => m.key === key);
@@ -122,7 +118,7 @@
       field.value = JSON.stringify(working);
       field.dispatchEvent(new Event('input', { bubbles: true }));
       field.dispatchEvent(new Event('change', { bubbles: true }));
-      if (saveButton) saveButton.disabled = !dirty();
+      // Save button is rendered in the sidebar from the working state.
     }
     function eachItem(items, callback, level = 1, parent = null) {
       for (const item of items) {
@@ -306,27 +302,181 @@
       return ul;
     }
     function itemEditor(container) {
-      // CMS form fields already live inside this stable details panel. Never
-      // detach the TreeDropdownField: Silverstripe unmounts its React widget.
+      container.replaceChildren();
       const found = findItem(selectedId);
-      const intro = container.querySelector('[data-mm-item-editor-intro]');
       if (!found) {
-        nativeFieldHost.hidden = true;
-        intro.textContent = 'Select an item to edit its label and destination.';
+        const p = document.createElement('p');
+        p.textContent = 'Select an item to edit its label and destination.';
+        container.append(p);
         return;
       }
-      intro.replaceChildren();
+      const item = found.item;
+      const title = document.createElement('h3');
+      title.textContent = 'Edit menu item';
+      container.append(title);
+
+      function addField(caption, type, value, onChange, options = []) {
+        const wrap = document.createElement('div');
+        wrap.className = 'dd-mm-field';
+        const label = document.createElement('label');
+        label.textContent = caption;
+        const input = document.createElement(type === 'select' ? 'select' : 'input');
+        input.id = 'dd-mm-item-' + caption.toLowerCase().replace(/\\W+/g, '-');
+        label.htmlFor = input.id;
+        input.className = 'form-control';
+        if (type === 'select') {
+          for (const [key, text] of options) input.add(new Option(text, key));
+        } else {
+          input.type = type;
+        }
+        input.value = value;
+        // These controls do not represent individual CMS FormFields and are
+        // never submitted; the hidden MenuState is the source of truth.
+        input.classList.add('no-change-track');
+        input.removeAttribute('name');
+        input.addEventListener('change', () => {
+          onChange(input.value);
+          markChanged();
+        });
+        wrap.append(label, input);
+        container.append(wrap);
+        return input;
+      }
+      addField('Label', 'text', item.title, value => item.title = value);
+      addField('Link type', 'select', item.type, value => {
+        item.type = value;
+        item.pageId = 0;
+        item.pageTitle = '';
+        item.url = '';
+      }, [['heading','Heading only'],['page','Internal page'],['url','External URL']]);
+
+      if (item.type === 'page') {
+        const wrap = document.createElement('div');
+        wrap.className = 'dd-mm-field';
+        const label = document.createElement('label');
+        label.textContent = 'Internal page';
+        const value = document.createElement('p');
+        value.className = 'dd-mm-page-current';
+        value.textContent = item.pageId ? (item.pageTitle || 'Page #' + item.pageId) : 'No page selected';
+        const choose = button(item.pageId ? 'Change page…' : 'Choose page…', () => openPagePicker(item.id));
+        wrap.append(label, value, choose);
+        container.append(wrap);
+      }
+      if (item.type === 'url') {
+        addField('External URL', 'url', item.url, value => item.url = value);
+      }
+      if (item.type !== 'heading') {
+        const line = document.createElement('label');
+        line.className = 'dd-mm-checkbox';
+        const check = document.createElement('input');
+        check.type = 'checkbox';
+        check.className = 'no-change-track';
+        check.checked = !!item.openInNew;
+        check.addEventListener('change', () => {
+          item.openInNew = check.checked;
+          markChanged();
+        });
+        const caption = document.createElement('span');
+        caption.textContent = 'Open in new tab';
+        line.append(check, caption);
+        container.append(line);
+      }
+    }
+
+    function buildPagePicker() {
+      const dialog = document.createElement('dialog');
+      dialog.className = 'dd-mm-dialog dd-mm-page-dialog';
+      dialog.dataset.mmPageDialog = '';
       const heading = document.createElement('h3');
-      heading.textContent = 'Edit menu item';
-      intro.append(heading);
-      nativeFieldHost.hidden = false;
-      setControls(found.item);
-      const visible = new Set(['title', 'type',
-        ...(found.item.type === 'page' ? ['pageId'] : []),
-        ...(found.item.type === 'url' ? ['url'] : []),
-        ...(found.item.type !== 'heading' ? ['newTab'] : [])]);
-      for (const [name, holder] of Object.entries(fieldHolders)) {
-        if (holder) holder.hidden = !visible.has(name);
+      heading.textContent = 'Select internal page';
+      const search = document.createElement('input');
+      search.type = 'search';
+      search.className = 'form-control';
+      search.placeholder = 'Search pages…';
+      search.setAttribute('aria-label', 'Search pages');
+      const navigation = document.createElement('div');
+      navigation.className = 'dd-mm-page-navigation';
+      const back = button('← Back', () => {
+        if (pageTrail.length) {
+          pageTrail.pop();
+          refreshPages();
+        }
+      });
+      navigation.append(back);
+      const list = document.createElement('div');
+      list.className = 'dd-mm-page-results';
+      list.setAttribute('aria-live', 'polite');
+      let timer;
+      search.addEventListener('input', () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => refreshPages(), 200);
+      });
+      const actions = document.createElement('div');
+      actions.className = 'dd-mm-dialog-actions';
+      actions.append(button('Cancel', () => dialog.close()));
+      dialog.append(heading, search, navigation, list, actions);
+      return dialog;
+    }
+
+    function openPagePicker(id) {
+      pageTarget = id;
+      pageTrail.length = 0;
+      const dialog = root.querySelector('[data-mm-page-dialog]');
+      const search = dialog.querySelector('input[type="search"]');
+      search.value = '';
+      dialog.showModal();
+      refreshPages();
+      search.focus();
+    }
+
+    async function refreshPages() {
+      const dialog = root.querySelector('[data-mm-page-dialog]');
+      if (!dialog?.open) return;
+      const search = dialog.querySelector('input[type="search"]');
+      const query = search.value.trim();
+      const list = dialog.querySelector('.dd-mm-page-results');
+      const back = dialog.querySelector('.dd-mm-page-navigation button');
+      back.hidden = !!query || !pageTrail.length;
+      const requestId = ++nextPageRequest;
+      list.textContent = query && query.length < 2 ? 'Enter at least two characters.' : 'Loading pages…';
+      if (query && query.length < 2) return;
+      try {
+        const endpoint = root.dataset.pageSearchUrl;
+        const url = endpoint + (endpoint.includes('?') ? '&' : '?') +
+          (query ? 'q=' + encodeURIComponent(query) : 'parent=' + (pageTrail.at(-1)?.id || 0));
+        const response = await fetch(url, { credentials: 'same-origin' });
+        if (!response.ok) throw Error('Could not load pages (' + response.status + ').');
+        const pages = await response.json();
+        if (requestId !== nextPageRequest || !dialog.open) return;
+        if (!Array.isArray(pages)) throw Error('Unexpected page search response.');
+        list.replaceChildren();
+        if (!pages.length) list.textContent = 'No pages found.';
+        for (const page of pages) {
+          const line = document.createElement('div');
+          line.className = 'dd-mm-page-row';
+          const select = button(page.title, () => {
+            const item = findItem(pageTarget)?.item;
+            if (!item || item.type !== 'page') return;
+            item.pageId = Number(page.id);
+            item.pageTitle = page.title;
+            dialog.close();
+            markChanged();
+          });
+          select.className = 'dd-mm-page-select';
+          select.title = page.path || page.title;
+          line.append(select);
+          if (!query && page.hasChildren) {
+            const children = button('Children ›', () => {
+              pageTrail.push({ id: page.id, title: page.title });
+              refreshPages();
+            });
+            children.setAttribute('aria-label', 'Browse children of ' + page.title);
+            line.append(children);
+          }
+          list.append(line);
+        }
+      } catch (error) {
+        if (requestId === nextPageRequest) list.textContent = error.message;
       }
     }
     function menuKeyFromTitle(title) {
@@ -468,14 +618,9 @@
       }
       sidebar.append(button('+ Add menu', () => openCreateMenuDialog()));
 
-      // The real FormAction MUST remain inside the CMS .btn-toolbar. The
-      // native entwine AJAX submit handler ignores buttons moved elsewhere.
-      const saveControl = button('Save all', () => {
-        if (dirty() && saveButton) saveButton.click();
-      }, !dirty() || !saveButton);
+      const saveControl = button(saving ? 'Saving…' : 'Save all', saveAll, saving || !dirty());
       saveControl.className = 'btn btn-primary dd-mm-save';
       sidebar.append(saveControl);
-
       const status = document.createElement('p');
       status.className = 'dd-mm-status'; status.dataset.mmStatus = '';
       status.setAttribute('role', 'status');
@@ -484,6 +629,15 @@
 
       header.replaceChildren();
       treeArea.replaceChildren();
+      // Persist error feedback across normal editor rerenders.
+      if (!root.querySelector('[data-mm-error]')) {
+        const error = document.createElement('p');
+        error.className = 'alert alert-danger dd-mm-error';
+        error.dataset.mmError = '';
+        error.setAttribute('role', 'alert');
+        error.hidden = true;
+        header.before(error);
+      }
       workspace.hidden = !menu;
       if (menu) {
         const heading = document.createElement('h3');
@@ -521,7 +675,6 @@
         const message = document.createElement('p');
         message.textContent = 'Create a menu to begin.';
         header.append(message);
-        nativeFieldHost.hidden = true;
       }
       if (!root.querySelector('[data-mm-dialog]')) {
         const dialog = document.createElement('dialog'); dialog.className = 'dd-mm-dialog';
@@ -533,8 +686,9 @@
         actions.append(button('Cancel', () => dialog.close()), button('Move item', commitMove));
         dialog.append(heading, description, picker, actions); root.append(dialog);
         root.append(buildCreateMenuDialog());
+        root.append(buildPagePicker());
       }
-      if (saveButton) saveButton.disabled = !dirty();
+      // The original action remains in the form for server-side routing.
     }
 
     render();
