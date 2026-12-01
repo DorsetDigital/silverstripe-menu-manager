@@ -25,7 +25,6 @@
     let nextTemporaryId = -1;
     const collapsed = new Set();
 
-    const saveAction = form.querySelector('[name="action_saveMenuState"]');
     let saving = false;
     let nextPageRequest = 0;
     const pageTrail = [];
@@ -34,6 +33,7 @@
     async function saveAll() {
       if (saving || !dirty()) return;
       saving = true;
+      clearError();
       root.inert = true;
       render();
       status('Saving…');
@@ -64,6 +64,7 @@
           activeKey = working.menus[0]?.key || null;
         }
         nextTemporaryId = -1;
+        clearError();
         // Keep Silverstripe's own navigation guard in sync with the authoritative
         // snapshot. Form inputs are now identical to their saved values.
         if (window.jQuery && window.jQuery.fn.changetracker) {
