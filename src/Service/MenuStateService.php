@@ -8,7 +8,6 @@ use DorsetDigital\MenuManager\Model\Menu;
 use DorsetDigital\MenuManager\Model\MenuItem;
 use DomainException;
 use RuntimeException;
-use SilverStripe\CMS\Model\SiteTree;
 use SilverStripe\ORM\DB;
 
 /**
@@ -28,12 +27,10 @@ class MenuStateService
                 'id' => (int) $item->ID,
                 'title' => (string) $item->Title,
                 'type' => (string) $item->LinkType,
-                'pageId' => (int) $item->PageID,
-                'pageTitle' => $item->PageID && $item->Page()->exists()
-                    ? (string) ($item->Page()->MenuTitle ?: $item->Page()->Title)
+                'linkTargetId' => $item->LinkType === 'link' ? (int) $item->LinkTargetID : 0,
+                'linkTitle' => $item->LinkType === 'link' && $item->LinkTarget()->exists()
+                    ? (string) $item->LinkTarget()->getTitle()
                     : '',
-                'url' => (string) $item->ExternalURL,
-                'openInNew' => (bool) $item->OpenInNew,
                 'children' => [],
             ];
         }
@@ -71,6 +68,20 @@ class MenuStateService
 
     private function revision(array $menus): string
     {
+        // LinkField edits its owned records independently of the JSON hierarchy.
+        // Do not treat its LinkTarget ID as a competing hierarchy revision:
+        // changing the link should not block an unrelated menu save.
+        $stripLinkIds = function (array $rows) use (&$stripLinkIds): array {
+            foreach ($rows as &$row) {
+                unset($row['linkTargetId'], $row['linkTitle']);
+                $row['children'] = $stripLinkIds($row['children']);
+            }
+            return $rows;
+        };
+        foreach ($menus as &$menu) {
+            $menu['items'] = $stripLinkIds($menu['items']);
+        }
+        unset($menu);
         return hash('sha256', json_encode($menus, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
     }
 
@@ -148,11 +159,16 @@ class MenuStateService
             $item->ParentID = $parentId;
             $item->Title = $row['title'];
             $item->LinkType = $row['type'];
-            $item->PageID = $row['type'] === 'page' ? $row['pageId'] : 0;
-            $item->ExternalURL = $row['type'] === 'url' ? $row['url'] : '';
-            $item->OpenInNew = $row['openInNew'];
+            // LinkField itself owns LinkTargetID and updates the real MenuItem
+            // when its modal saves. Never overwrite that ID with stale JSON.
+            if ($row['type'] === 'heading') {
+                $item->LinkTargetID = 0;
+            }
             $item->Sort = $position + 1;
             $item->write();
+            // Menu items are unversioned; this explicitly publishes the owned,
+            // versioned LinkTarget through Silverstripe's RecursivePublishable API.
+            $item->publishRecursive();
             $kept[(int) $item->ID] = true;
             $this->writeItems($row['children'], $menuId, (int) $item->ID, $oldItems, $kept);
         }
@@ -211,17 +227,16 @@ class MenuStateService
             $count++;
             $row['title'] = $row['title'] ?? '';
             $row['type'] = $row['type'] ?? null;
-            $row['url'] = $row['url'] ?? '';
-            $row['openInNew'] = $row['openInNew'] ?? false;
-            $row['pageId'] = $this->integer($row['pageId'] ?? 0);
-            if (!is_string($row['title']) || mb_strlen($row['title']) > 255 || !in_array($row['type'], ['page', 'url', 'heading'], true) || !is_string($row['url']) || !is_bool($row['openInNew'])) {
+            $row['linkTargetId'] = $this->integer($row['linkTargetId'] ?? 0);
+            if (!is_string($row['title']) || mb_strlen($row['title']) > 255
+                || !in_array($row['type'], ['link', 'heading'], true) || $row['linkTargetId'] < 0) {
                 throw new DomainException('Invalid menu item fields.');
             }
-            if ($row['type'] === 'page' && ($row['pageId'] <= 0 || !SiteTree::get()->byID($row['pageId']))) {
-                throw new DomainException('Please select a valid internal page.');
+            if ($row['type'] === 'heading') {
+                $row['linkTargetId'] = 0;
             }
-            if ($row['type'] === 'url' && (!preg_match('#^https?://#i', $row['url']) || !filter_var($row['url'], FILTER_VALIDATE_URL))) {
-                throw new DomainException('External URL must start with http:// or https://.');
+            if ($row['id'] <= 0 && $row['linkTargetId'] !== 0) {
+                throw new DomainException('Save this menu item before selecting a link target.');
             }
             if (!is_array($row['children'] ?? null)) {
                 throw new DomainException('Invalid child items.');

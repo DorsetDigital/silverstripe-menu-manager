@@ -9,6 +9,8 @@ use DorsetDigital\MenuManager\Model\Menu;
 use DorsetDigital\MenuManager\Model\MenuItem;
 use DorsetDigital\MenuManager\Service\MenuStateService;
 use SilverStripe\Dev\SapphireTest;
+use SilverStripe\LinkField\Models\ExternalLink;
+use SilverStripe\Versioned\Versioned;
 
 class MenuStateServiceTest extends SapphireTest
 {
@@ -32,10 +34,8 @@ class MenuStateServiceTest extends SapphireTest
                 [
                     'id' => -2,
                     'title' => 'Privacy',
-                    'type' => 'url',
-                    'url' => 'https://example.org/privacy',
-                    'pageId' => 0,
-                    'openInNew' => false,
+                    'type' => 'link',
+                    'linkTargetId' => 0,
                     'children' => [],
                 ],
             ],
@@ -68,16 +68,12 @@ class MenuStateServiceTest extends SapphireTest
                 'id' => -2,
                 'title' => 'About',
                 'type' => 'heading',
-                'url' => '',
-                'pageId' => 0,
-                'openInNew' => false,
+                'linkTargetId' => 0,
                 'children' => [[
                     'id' => -3,
                     'title' => 'Team',
-                    'type' => 'url',
-                    'url' => 'https://example.org/team',
-                    'pageId' => 0,
-                    'openInNew' => true,
+                    'type' => 'link',
+                    'linkTargetId' => 0,
                     'children' => [],
                 ]],
             ]],
@@ -100,7 +96,7 @@ class MenuStateServiceTest extends SapphireTest
         $this->assertNotSame($persisted['revision'], $reloaded['revision']);
     }
 
-    public function testInvalidPageSelectionDoesNotPersist(): void
+    public function testInvalidItemTypeDoesNotPersist(): void
     {
         $service = new MenuStateService();
         $before = $service->snapshot();
@@ -113,11 +109,9 @@ class MenuStateServiceTest extends SapphireTest
                 'maxDepth' => 4,
                 'items' => [[
                     'id' => -2,
-                    'title' => 'Missing page',
-                    'type' => 'page',
-                    'pageId' => 999999999,
-                    'url' => '',
-                    'openInNew' => false,
+                    'title' => 'Invalid item',
+                    'type' => 'obsolete-page',
+                    'linkTargetId' => 0,
                     'children' => [],
                 ]],
             ]],
@@ -131,13 +125,54 @@ class MenuStateServiceTest extends SapphireTest
         }
     }
 
+    public function testLinkFieldRelationSurvivesStaleJsonAndPublishesOnSaveAll(): void
+    {
+        $menu = Menu::create([
+            'Title' => 'Main navigation',
+            'MenuKey' => 'main',
+            'MaximumDepth' => 4,
+            'Sort' => 1,
+        ]);
+        $menu->write();
+        $item = MenuItem::create([
+            'MenuID' => $menu->ID,
+            'Title' => 'External',
+            'LinkType' => 'link',
+            'Sort' => 1,
+        ]);
+        $item->write();
+        $service = new MenuStateService();
+        $beforeLinkFieldEdit = $service->snapshot();
+
+        // LinkField's modal writes the Link and updates its owner independently
+        // of the hierarchy editor. The next Save all must not undo its work.
+        $link = ExternalLink::create([
+            'ExternalUrl' => 'https://example.org/',
+            'LinkText' => 'Example',
+            'OwnerID' => $item->ID,
+            'OwnerClass' => MenuItem::class,
+            'OwnerRelation' => 'LinkTarget',
+        ]);
+        $link->write();
+        $item->LinkTargetID = $link->ID;
+        $item->write();
+
+        $this->assertSame($beforeLinkFieldEdit['revision'], $service->snapshot()['revision']);
+        $service->save($beforeLinkFieldEdit);
+
+        $this->assertSame((int) $link->ID, (int) MenuItem::get()->byID($item->ID)->LinkTargetID);
+        $this->assertTrue((bool) Versioned::get_by_stage(
+            ExternalLink::class, Versioned::LIVE
+        )->byID($link->ID));
+    }
+
     public function testRejectsDuplicateItemsWithoutWriting(): void
     {
         $service = new MenuStateService();
         $original = $service->snapshot();
         $duplicate = [
             'id' => -5, 'title' => 'Duplicate', 'type' => 'heading',
-            'url' => '', 'pageId' => 0, 'openInNew' => false, 'children' => [],
+            'linkTargetId' => 0, 'children' => [],
         ];
         $payload = [
             'revision' => $original['revision'],

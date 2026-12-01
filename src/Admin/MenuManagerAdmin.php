@@ -7,7 +7,6 @@ namespace DorsetDigital\MenuManager\Admin;
 use DorsetDigital\MenuManager\Service\MenuStateService;
 use DomainException;
 use SilverStripe\Admin\LeftAndMain;
-use SilverStripe\CMS\Model\SiteTree;
 use SilverStripe\Control\HTTPRequest;
 use SilverStripe\Control\HTTPResponse;
 use SilverStripe\Core\Injector\Injector;
@@ -16,7 +15,8 @@ use SilverStripe\Forms\Form;
 use SilverStripe\Forms\FormAction;
 use SilverStripe\Forms\HiddenField;
 use SilverStripe\Forms\LiteralField;
-use SilverStripe\Forms\TreeDropdownField;
+use SilverStripe\LinkField\Form\LinkField;
+use DorsetDigital\MenuManager\Model\MenuItem;
 use SilverStripe\Security\Permission;
 use SilverStripe\View\Requirements;
 
@@ -32,7 +32,7 @@ class MenuManagerAdmin extends LeftAndMain
     private static string $menu_title = 'Menus';
     private static string $menu_icon_class = 'font-icon-menu';
     private static array $required_permission_codes = ['ADMIN'];
-    private static array $allowed_actions = ['searchPages'];
+    private static array $allowed_actions = ['linkTargetField'];
 
     public function getEditForm($id = null, $fields = null)
     {
@@ -43,8 +43,8 @@ class MenuManagerAdmin extends LeftAndMain
         $fields = FieldList::create(
             HiddenField::create('MenuState', '', json_encode($state, JSON_THROW_ON_ERROR)),
             LiteralField::create('MenuManagerRoot',
-                '<div class="dd-menu-manager" data-menu-manager data-page-search-url="'
-                . htmlspecialchars($this->Link('searchPages'), ENT_QUOTES, 'UTF-8') . '">'
+                '<div class="dd-menu-manager" data-menu-manager data-link-target-url="'
+                . htmlspecialchars($this->Link('linkTargetField'), ENT_QUOTES, 'UTF-8') . '">'
                 . '<div class="dd-mm-layout">'
                 . '<aside class="dd-mm-sidebar"></aside>'
                 . '<section class="dd-mm-content">'
@@ -52,14 +52,9 @@ class MenuManagerAdmin extends LeftAndMain
                 . '<div class="dd-mm-workspace">'
                 . '<div class="dd-mm-tree-panel"></div>'
                 . '<div class="dd-mm-details-panel">'
-                . '<div data-mm-item-controls></div>'),
-            // Permanent native CMS field. The editor only toggles visibility and
-            // reads/writes the selected ID; its React DOM is never reconstructed.
-            TreeDropdownField::create('MenuItemPageID', 'Internal page', SiteTree::class)
-                ->setHasEmptyDefault(true)
-                ->addExtraClass('no-change-track dd-mm-native-page'),
-            LiteralField::create('MenuManagerEnd',
-                '</div></div></section></div></div>')
+                . '<div data-mm-item-controls></div>'
+                . '<div data-mm-link-target></div>'
+                . '</div></div></section></div></div>')
         );
         $actions = FieldList::create(
             FormAction::create('saveMenuState', 'Save all')->addExtraClass('btn btn-primary')
@@ -108,45 +103,41 @@ class MenuManagerAdmin extends LeftAndMain
     }
 
     /**
-     * Small permission-protected search endpoint for the internal page picker.
-     * The editor never needs to download the whole SiteTree.
+     * Return the genuine LinkField's HTML, bound to a persisted MenuItem owner.
+     * We render only the field: the menu editor already lives inside a form,
+     * and nesting a second form would be invalid HTML.
      */
-    public function searchPages(HTTPRequest $request): HTTPResponse
+    public function linkTargetField(HTTPRequest $request): HTTPResponse
     {
         if (!Permission::check('ADMIN')) {
             return HTTPResponse::create('Forbidden', 403);
         }
 
-        $query = trim((string) $request->getVar('q'));
-        if (mb_strlen($query) > 100 || ($query !== '' && mb_strlen($query) < 2)) {
-            return $this->jsonResponse([]);
+        $id = filter_var($request->getVar('id'), FILTER_VALIDATE_INT);
+        if (!$id || $id < 1) {
+            return HTTPResponse::create('Invalid menu item ID', 422);
         }
 
-        // Browse immediate children or search pages by title, without loading
-        // the entire SiteTree into the editor on every selection.
-        if ($query !== '') {
-            $pages = SiteTree::get()->filter('Title:PartialMatch', $query)
-                ->sort('Title ASC')->limit(50);
-        } else {
-            $parentID = filter_var($request->getVar('parent') ?? 0, FILTER_VALIDATE_INT);
-            if ($parentID === false || $parentID < 0) {
-                return $this->jsonResponse(['error' => 'Invalid parent.'], 422);
-            }
-            $pages = SiteTree::get()->filter('ParentID', $parentID)
-                ->sort('Sort ASC')->limit(100);
+        $item = MenuItem::get()->byID($id);
+        if (!$item || !$item->canEdit()) {
+            return HTTPResponse::create('Menu item not found', 404);
         }
 
-        $results = [];
-        foreach ($pages as $page) {
-            $results[] = [
-                'id' => (int) $page->ID,
-                'title' => (string) ($page->MenuTitle ?: $page->Title),
-                'path' => (string) $page->Link(),
-                'hasChildren' => (bool) $page->Children()->exists(),
-            ];
-        }
+        $linkField = LinkField::create('LinkTarget', 'Link target')
+            ->addExtraClass('no-change-track dd-mm-native-link');
 
-        return $this->jsonResponse($results);
+        // loadDataFrom gives LinkField the required real owner record,
+        // relation name and current LinkTargetID in its schema and attributes.
+        $form = Form::create(
+            $this,
+            'LinkTargetForm',
+            FieldList::create($linkField),
+            FieldList::create()
+        );
+        $form->loadDataFrom($item);
+
+        return HTTPResponse::create((string) $linkField->FieldHolder(), 200)
+            ->addHeader('Content-Type', 'text/html; charset=utf-8')
+            ->addHeader('Cache-Control', 'no-store');
     }
-
 }

@@ -4,12 +4,9 @@ declare(strict_types=1);
 
 namespace DorsetDigital\MenuManager\Model;
 
-use SilverStripe\CMS\Model\SiteTree;
-use SilverStripe\ORM\DataObject;
 use SilverStripe\Core\Validation\ValidationResult;
-use SilverStripe\Forms\FieldList;
-use SilverStripe\LinkField\Form\LinkField;
 use SilverStripe\LinkField\Models\Link;
+use SilverStripe\ORM\DataObject;
 use SilverStripe\Security\Permission;
 
 class MenuItem extends DataObject
@@ -18,43 +15,25 @@ class MenuItem extends DataObject
 
     private static array $db = [
         'Title' => 'Varchar(255)',
-        'LinkType' => 'Enum("page,url,heading","page")',
-        'ExternalURL' => 'Text',
-        'OpenInNew' => 'Boolean',
+        'LinkType' => 'Enum("heading,link","link")',
         'Sort' => 'Int',
     ];
 
     private static array $has_one = [
         'Menu' => Menu::class,
         'Parent' => self::class,
-        'Page' => SiteTree::class,
-        // Separate from getLink(), which is the menu item's public URL.
         'LinkTarget' => Link::class,
     ];
 
-    private static array $owns = [
-        'LinkTarget',
-    ];
+    private static array $owns = ['LinkTarget'];
+
+    private static array $cascade_deletes = ['LinkTarget'];
 
     private static array $has_many = [
         'Children' => self::class . '.Parent',
     ];
 
     private static string $default_sort = 'Sort ASC, ID ASC';
-
-    /**
-     * Native record-backed link editor for the proof-of-integration screen.
-     * LinkField requires the Form to be loaded from this MenuItem record.
-     */
-    public function getCMSFields(): FieldList
-    {
-        $fields = parent::getCMSFields();
-        $fields->removeByName(['LinkTarget', 'LinkTargetID', 'LinkType',
-            'MenuID', 'ParentID', 'PageID', 'ExternalURL', 'OpenInNew', 'Sort', 'Children']);
-
-        $fields->addFieldToTab('Root.Main', LinkField::create('LinkTarget', 'Link target'));
-        return $fields;
-    }
 
     public function canView($member = null): bool
     {
@@ -82,24 +61,18 @@ class MenuItem extends DataObject
             return (string) $this->Title;
         }
 
-        if ($this->LinkType === 'page' && $this->Page()->exists()) {
-            return (string) ($this->Page()->MenuTitle ?: $this->Page()->Title);
-        }
-
-        return '';
+        return $this->LinkType === 'link' && $this->LinkTarget()->exists()
+            ? (string) $this->LinkTarget()->getTitle()
+            : '';
     }
 
     public function getLink(): ?string
     {
-        if ($this->LinkType === 'heading') {
+        if ($this->LinkType !== 'link' || !$this->LinkTarget()->exists()) {
             return null;
         }
 
-        if ($this->LinkType === 'url') {
-            return trim((string) $this->ExternalURL) ?: null;
-        }
-
-        return $this->Page()->exists() ? $this->Page()->Link() : null;
+        return $this->LinkTarget()->getURL() ?: null;
     }
 
     public function getIsHeading(): bool
@@ -109,21 +82,18 @@ class MenuItem extends DataObject
 
     public function getTarget(): ?string
     {
-        return $this->OpenInNew ? '_blank' : null;
+        return $this->LinkType === 'link' && $this->LinkTarget()->exists()
+            && $this->LinkTarget()->OpenInNew ? '_blank' : null;
     }
 
     public function validate(): ValidationResult
     {
         $result = parent::validate();
-        if ($this->LinkType === 'url') {
-            $url = trim((string) $this->ExternalURL);
-            if ($url === '' || !preg_match('#^https?://#i', $url) || !filter_var($url, FILTER_VALIDATE_URL)) {
-                $result->addError('External links must be valid http:// or https:// URLs.');
-            }
+        if (!in_array($this->LinkType, ['heading', 'link'], true)) {
+            $result->addError('Invalid menu item type.');
         }
-        if ($this->LinkType === 'page' && !$this->PageID) {
-            $result->addError('Internal links must reference a page.');
-        }
+        // An unlinked Link item may be saved first, providing the real owner ID
+        // required by LinkField's modal. Navigation will omit it until configured.
         return $result;
     }
 }

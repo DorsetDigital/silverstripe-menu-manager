@@ -7,13 +7,15 @@ namespace DorsetDigital\MenuManager\Service;
 use DorsetDigital\MenuManager\Model\Menu;
 use DorsetDigital\MenuManager\Model\MenuItem;
 use DorsetDigital\MenuManager\View\NavigationItem;
+use SilverStripe\LinkField\Models\Link;
+use SilverStripe\LinkField\Models\SiteTreeLink;
 use SilverStripe\CMS\Model\SiteTree;
 use SilverStripe\Model\List\ArrayList;
 use SilverStripe\Versioned\Versioned;
 
 /**
- * Public read API shared by SSViewer templates and headless consumers.
- * Menu records are deliberately unversioned; SiteTree page publication is respected.
+ * Public read API shared by templates and headless consumers.
+ * Menu items are immediately active; link destinations are read from Live.
  */
 class NavigationService
 {
@@ -26,26 +28,37 @@ class NavigationService
 
         $items = MenuItem::get()->filter('MenuID', $menu->ID)->sort('Sort ASC, ID ASC');
         $byParent = [];
+        $linkIds = [];
         foreach ($items as $item) {
             $byParent[(int) $item->ParentID][] = $item;
-        }
-
-        // Always resolve internal links against published pages, even when called
-        // from a CMS controller or a headless build running in Draft stage.
-        $pageIds = [];
-        foreach ($items as $item) {
-            if ($item->LinkType === 'page' && $item->PageID) {
-                $pageIds[] = (int) $item->PageID;
+            if ($item->LinkType === 'link' && $item->LinkTargetID) {
+                $linkIds[] = (int) $item->LinkTargetID;
             }
         }
+
+        $links = [];
+        if ($linkIds) {
+            foreach (Versioned::get_by_stage(Link::class, Versioned::LIVE)
+                ->filter('ID', array_unique($linkIds)) as $link) {
+                $links[(int) $link->ID] = $link;
+            }
+        }
+
         $pages = [];
+        $pageIds = [];
+        foreach ($links as $link) {
+            if ($link instanceof SiteTreeLink && $link->PageID) {
+                $pageIds[] = (int) $link->PageID;
+            }
+        }
         if ($pageIds) {
-            foreach (Versioned::get_by_stage(SiteTree::class, Versioned::LIVE)->filter('ID', array_unique($pageIds)) as $page) {
+            foreach (Versioned::get_by_stage(SiteTree::class, Versioned::LIVE)
+                ->filter('ID', array_unique($pageIds)) as $page) {
                 $pages[(int) $page->ID] = $page;
             }
         }
 
-        return $this->buildChildren($byParent, $pages, 0, [], 1, (int) $menu->MaximumDepth);
+        return $this->buildChildren($byParent, $links, $pages, 0, [], 1, (int) $menu->MaximumDepth);
     }
 
     public function getMenu(string $menuKey): ArrayList
@@ -62,8 +75,15 @@ class NavigationService
         return $result;
     }
 
-    private function buildChildren(array $byParent, array $pages, int $parentId, array $visited, int $level, int $maxDepth): ArrayList
-    {
+    private function buildChildren(
+        array $byParent,
+        array $links,
+        array $pages,
+        int $parentId,
+        array $visited,
+        int $level,
+        int $maxDepth
+    ): ArrayList {
         $result = ArrayList::create();
         if ($level > $maxDepth) {
             return $result;
@@ -76,21 +96,46 @@ class NavigationService
             $nextVisited = $visited;
             $nextVisited[$item->ID] = true;
 
-            // A deleted/unpublished internal target must not generate a dead link.
-            // Children of an unavailable link are deliberately omitted too.
-            if ($item->LinkType === 'page' && !isset($pages[(int) $item->PageID])) {
+            $link = $item->LinkType === 'link' ? ($links[(int) $item->LinkTargetID] ?? null) : null;
+            // A missing/unpublished link cannot appear in public navigation.
+            if ($item->LinkType === 'link' && !$link) {
                 continue;
             }
-            $children = $this->buildChildren($byParent, $pages, (int) $item->ID, $nextVisited, $level + 1, $maxDepth);
+
+            $url = null;
+            if ($link instanceof SiteTreeLink) {
+                // Resolve against Live pages, even during a CMS Draft request.
+                $page = $pages[(int) $link->PageID] ?? null;
+                if (!$page) {
+                    continue;
+                }
+                $url = $page->Link();
+                if ($link->QueryString) {
+                    $url .= '?' . ltrim((string) $link->QueryString, '?');
+                }
+                if ($link->Anchor) {
+                    $url .= '#' . ltrim((string) $link->Anchor, '#');
+                }
+            } elseif ($link) {
+                $url = $link->getURL();
+            }
+            if ($link && !$url) {
+                continue;
+            }
+
+            $children = $this->buildChildren(
+                $byParent, $links, $pages, (int) $item->ID, $nextVisited, $level + 1, $maxDepth
+            );
             $result->push(new NavigationItem(
                 (int) $item->ID,
-                $item->Title ?: ($item->LinkType === 'page' ? (string) ($pages[(int) $item->PageID]->MenuTitle ?: $pages[(int) $item->PageID]->Title) : ''),
-                $item->LinkType === 'page' ? $pages[(int) $item->PageID]->Link() : $item->getLink(),
-                (bool) $item->getIsHeading(),
-                (bool) $item->OpenInNew,
+                (string) ($item->Title ?: ($link ? $link->getTitle() : '')),
+                $url,
+                $item->LinkType === 'heading',
+                (bool) ($link && $link->OpenInNew),
                 $children,
             ));
         }
+
         return $result;
     }
 }

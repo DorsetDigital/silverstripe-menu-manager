@@ -37,50 +37,84 @@
         saveAll();
       }, true);
     }
-    // The native Silverstripe TreeDropdownField is rendered once by PHP.
-    // Never move or rebuild it: entwine owns its React root.
-    const tree = root.querySelector('.TreeDropdownField');
-    const treeHolder = tree?.closest('.field') || tree?.parentElement;
-    let settingPageValue = false;
-    let pageSyncAttempt = 0;
-    function nativeTreeWidget() {
-      if (!tree || !window.jQuery) return null;
-      const widget = window.jQuery(tree).entwine('ss');
-      return typeof widget.getComponent === 'function' && widget.getComponent()
-        ? widget : null;
+    // One native LinkField at a time. PHP binds each field to its persisted
+    // MenuItem record; React owns the HTML while that item is selected.
+    const linkHost = root.querySelector('[data-mm-link-target]');
+    const touchedLinks = new Set();
+    let loadedLinkItem = null;
+    let linkRequest = 0;
+    let linkObserver = null;
+
+    function clearLinkField() {
+      ++linkRequest;
+      loadedLinkItem = null;
+      linkObserver?.disconnect();
+      linkObserver = null;
+      linkHost?.replaceChildren();
     }
-    function syncNativePageValue() {
+
+    async function loadLinkField() {
+      if (!linkHost) return;
       const item = findItem(selectedId)?.item;
-      if (!item || item.type !== 'page') return;
-      const widget = nativeTreeWidget();
-      if (!widget) {
-        // CMS entwine initialises React asynchronously after the HTML arrives.
-        if (pageSyncAttempt++ < 60) requestAnimationFrame(syncNativePageValue);
+      if (!item || item.type !== 'link') {
+        if (loadedLinkItem !== null || linkHost.childNodes.length) clearLinkField();
         return;
       }
-      pageSyncAttempt = 0;
-      const target = Number(item.pageId) || 0;
-      if ((Number(widget.getValue()) || 0) === target) return;
-      settingPageValue = true;
-      widget.setValue(target || '');
-      widget.refresh();
-      settingPageValue = false;
-    }
-    if (tree && window.jQuery) {
-      // TreeDropdownField dispatches a jQuery change on its generated input.
-      window.jQuery(tree).on('change.ddMenuManager', 'input', function(event) {
-        event.stopPropagation(); // MenuState alone controls CMS dirty tracking.
-        if (settingPageValue) return;
-        const item = findItem(selectedId)?.item;
-        if (!item || item.type !== 'page') return;
-        const widget = nativeTreeWidget();
-        if (!widget) return;
-        const pageId = Number(widget.getValue()) || 0;
-        if (pageId === item.pageId) return;
-        item.pageId = pageId;
-        item.pageTitle = '';
-        markChanged();
-      });
+      if (item.id <= 0) {
+        if (loadedLinkItem !== item.id) {
+          clearLinkField();
+          loadedLinkItem = item.id;
+          linkHost.textContent = 'Save all to create this item, then choose its link target.';
+        }
+        return;
+      }
+      if (loadedLinkItem === item.id) return;
+      clearLinkField();
+      loadedLinkItem = item.id;
+      linkHost.textContent = 'Loading link editor…';
+      const request = ++linkRequest;
+      try {
+        const endpoint = root.dataset.linkTargetUrl;
+        const response = await fetch(endpoint + (endpoint.includes('?') ? '&' : '?') +
+          'id=' + encodeURIComponent(item.id), { credentials: 'same-origin' });
+        if (!response.ok) throw Error('Could not load link editor (HTTP ' + response.status + ').');
+        const html = await response.text();
+        if (request !== linkRequest) return;
+        // Server-rendered field only, never an additional nested form.
+        linkHost.innerHTML = html;
+        const input = linkHost.querySelector('input[name="LinkTarget"]');
+        if (!input || !linkHost.querySelector('.entwine-linkfield')) {
+          throw Error('The CMS did not return a native LinkField.');
+        }
+        // LinkField's own entwine handler writes input.value without emitting a
+        // DOM change event; observing its React redraw catches modal saves.
+        const readValue = () => {
+          if (request !== linkRequest) return;
+          const selected = findItem(selectedId)?.item;
+          if (!selected || selected.id !== item.id) return;
+          const value = Number(input.value || 0);
+          if (!Number.isSafeInteger(value) || value < 0) return;
+          if (value !== selected.linkTargetId) {
+            selected.linkTargetId = value;
+            touchedLinks.add(selected.id);
+            markChanged();
+          }
+        };
+        linkObserver = new MutationObserver(readValue);
+        linkObserver.observe(linkHost, { childList: true, subtree: true, characterData: true });
+        input.addEventListener('change', readValue);
+        // LinkField can edit an existing destination without changing its ID.
+        // Mark the item pending publication when its editor is used; cancelling
+        // is harmless, and the ordinary Save all publishes through $owns.
+        linkHost.addEventListener('click', () => {
+          if (!touchedLinks.has(item.id)) {
+            touchedLinks.add(item.id);
+            render();
+          }
+        });
+      } catch (error) {
+        if (request === linkRequest) linkHost.textContent = error.message;
+      }
     }
 
     async function saveAll() {
@@ -117,6 +151,8 @@
           activeKey = working.menus[0]?.key || null;
         }
         nextTemporaryId = -1;
+        touchedLinks.clear();
+        clearLinkField();
         clearError();
         // Keep Silverstripe's own navigation guard in sync with the authoritative
         // snapshot. Form inputs are now identical to their saved values.
@@ -161,8 +197,9 @@
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     const currentMenu = () => working.menus.find(m => m.key === activeKey);
     const originalMenu = key => original.menus.find(m => m.key === key);
-    const modified = menu => !same(menu, originalMenu(menu.key));
-    const dirty = () => !same(working.menus, original.menus);
+    const modified = menu => !same(menu, originalMenu(menu.key)) ||
+      (menu.key === activeKey && touchedLinks.size > 0);
+    const dirty = () => !same(working.menus, original.menus) || touchedLinks.size > 0;
     const status = message => {
       const el = root.querySelector('[data-mm-status]');
       if (el) el.textContent = message;
@@ -256,8 +293,8 @@
       markChanged();
     }
     function newItem() {
-      return { id: nextTemporaryId--, title: 'New link', type: 'heading',
-        pageId: 0, url: '', openInNew: false, children: [] };
+      return { id: nextTemporaryId--, title: '', type: 'link',
+        linkTargetId: 0, linkTitle: '', children: [] };
     }
     function renderTree(items, parentId, depth) {
       const ul = document.createElement('ul');
@@ -302,9 +339,7 @@
         const label = document.createElement('button');
         label.type = 'button';
         label.className = 'dd-mm-row-label';
-        label.innerHTML = escapeHTML(item.title || 'Untitled') + '<small>' +
-          escapeHTML(item.type === 'heading' ? 'Heading only' :
-            item.type === 'page' ? 'Page ID: ' + item.pageId : item.url) + '</small>';
+        label.textContent = item.title || item.linkTitle || (item.type === 'link' ? 'New link' : 'Untitled');
         label.addEventListener('click', () => { selectedId = item.id; render(); });
         row.append(label);
 
@@ -357,7 +392,6 @@
     function itemEditor(container) {
       container.replaceChildren();
       const found = findItem(selectedId);
-      if (treeHolder) treeHolder.hidden = !found || found.item.type !== 'page';
       if (!found) {
         const p = document.createElement('p');
         p.textContent = 'Select an item to edit its label and destination.';
@@ -365,17 +399,6 @@
         return;
       }
       const item = found.item;
-      if (item.type === 'page') {
-        if (!tree) {
-          const warning = document.createElement('p');
-          warning.className = 'alert alert-danger';
-          warning.textContent = 'The Silverstripe page selector could not be loaded.';
-          container.append(warning);
-        } else {
-          pageSyncAttempt = 0;
-          syncNativePageValue();
-        }
-      }
       const title = document.createElement('h3');
       title.textContent = 'Edit menu item';
       container.append(title);
@@ -407,33 +430,18 @@
         container.append(wrap);
         return input;
       }
-      addField('Label', 'text', item.title, value => item.title = value);
-      addField('Link type', 'select', item.type, value => {
+      if (item.type === 'heading') {
+        addField('Label', 'text', item.title, value => item.title = value);
+      }
+      addField('Item type', 'select', item.type, value => {
         item.type = value;
-        item.pageId = 0;
-        item.pageTitle = '';
-        item.url = '';
-      }, [['heading','Heading only'],['page','Internal page'],['url','External URL']]);
-
-      if (item.type === 'url') {
-        addField('External URL', 'url', item.url, value => item.url = value);
-      }
-      if (item.type !== 'heading') {
-        const line = document.createElement('label');
-        line.className = 'dd-mm-checkbox';
-        const check = document.createElement('input');
-        check.type = 'checkbox';
-        check.className = 'no-change-track';
-        check.checked = !!item.openInNew;
-        check.addEventListener('change', () => {
-          item.openInNew = check.checked;
-          markChanged();
-        });
-        const caption = document.createElement('span');
-        caption.textContent = 'Open in new tab';
-        line.append(check, caption);
-        container.append(line);
-      }
+        if (value === 'heading') {
+          item.linkTargetId = 0;
+          item.linkTitle = '';
+        } else {
+          item.title = '';
+        }
+      }, [['heading', 'Header only'], ['link', 'Link']]);
     }
 
     function menuKeyFromTitle(title) {
@@ -571,7 +579,35 @@
           badge.textContent = 'Modified'; tab.append(badge);
         }
         tab.addEventListener('click', () => { activeKey = entry.key; selectedId = null; collapsed.clear(); render(); });
-        sidebar.append(tab);
+        const menuRow = document.createElement('div');
+        menuRow.className = 'dd-mm-menu-row';
+        menuRow.append(tab);
+        const menuActions = document.createElement('details');
+        menuActions.className = 'dd-mm-actions dd-mm-menu-actions';
+        const menuSummary = document.createElement('summary');
+        menuSummary.textContent = '⋯';
+        menuSummary.setAttribute('aria-label', 'Actions for menu ' + entry.title);
+        menuActions.append(menuSummary);
+        const menuList = document.createElement('div');
+        menuList.className = 'dd-mm-action-list';
+        const deleteMenu = document.createElement('button');
+        deleteMenu.type = 'button';
+        deleteMenu.textContent = 'Delete menu…';
+        deleteMenu.addEventListener('click', () => {
+          menuActions.open = false;
+          if (!confirm('Delete menu "' + entry.title + '" and all its items? This cannot be undone.')) return;
+          working.menus.splice(working.menus.indexOf(entry), 1);
+          if (activeKey === entry.key) {
+            activeKey = working.menus[0]?.key || null;
+            selectedId = null;
+            collapsed.clear();
+          }
+          markChanged();
+        });
+        menuList.append(deleteMenu);
+        menuActions.append(menuList);
+        menuRow.append(menuActions);
+        sidebar.append(menuRow);
       }
       sidebar.append(button('+ Add menu', () => openCreateMenuDialog()));
 
@@ -621,11 +657,6 @@
           const item = newItem(); found.item.children.push(item);
           collapsed.delete(found.item.id); selectedId = item.id; markChanged();
         }, selectedId === null));
-        tools.append(button('Delete menu…', () => {
-          if (!confirm('Delete "' + menu.title + '" and all its items?')) return;
-          working.menus.splice(working.menus.indexOf(menu), 1);
-          activeKey = working.menus[0]?.key || null; selectedId = null; markChanged();
-        }));
         treeArea.append(tools, renderTree(menu.items, null, 1));
         itemEditor(details);
       } else {
@@ -644,7 +675,9 @@
         dialog.append(heading, description, picker, actions); root.append(dialog);
         root.append(buildCreateMenuDialog());
       }
-      // The original action remains in the form for server-side routing.
+      // Load the native field only after the surrounding controls are settled.
+      // loadLinkField is idempotent across redraws of the tree and toolbar.
+      loadLinkField();
     }
 
     render();
