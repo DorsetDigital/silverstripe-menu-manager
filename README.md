@@ -62,13 +62,13 @@ The CMS shell, authentication, FormAction CSRF validation, DataObjects and trans
 - **Save all** submits `MenuState` and the CMS form's `SecurityID` to the existing protected `EditForm` action. The action responds with JSON and, on success, an authoritative snapshot containing real IDs and the current revision.
 - Client-side **MODIFIED** badges are calculated against the last successfully saved snapshot. Errors and revision conflicts leave edits intact and visible.
 - The editor refreshes Silverstripe's own dirty-form tracker after a successful save so CMS navigation warnings continue to work.
-- The internal page picker browses `SiteTree` children or searches titles through the ADMIN-protected `searchPages` endpoint. It does not use or manipulate `TreeDropdownField` internals.
+- The internal page picker is Silverstripe's native `TreeDropdownField` targeting `SiteTree`. It is rendered once in the CMS form and remains mounted as menu items change. The editor synchronises only the selected page ID with the JSON menu state; the field is excluded from independent change tracking.
 - Menus are unversioned and take effect on save; a static frontend must rebuild to receive changes.
 
 ## DDEV smoke test before releasing
 
 1. Add a menu, leave the identifier blank and confirm a generated key. Navigate away without saving and confirm the CMS warns.
-2. Add a heading, an external URL and an internal page link. Use the page picker to browse into a child and select it; confirm the chosen page appears in item details.
+2. Add a heading, an external URL and an internal page link. Confirm the **native Silverstripe page tree selector** appears in the right panel, search/browse for a page and select it. Switch to another menu item and back to confirm the selection remains.
 3. Save all. Verify the network request returns JSON with `ok: true` and a `state`, that MODIFIED disappears, and the CMS does not warn on leaving.
 4. Reload the menu manager. Verify the menu and its children persist, page selections remain correct and their IDs are positive.
 5. Edit and save again, including a sibling reorder and moving a subtree. Confirm the next page load retains the order.
@@ -84,7 +84,7 @@ See [the UI prototype](prototype/menu-editor.html) on the feature branch. Draggi
 ## Development work remaining
 
 - **Run the DDEV browser smoke test above**, including POST/CSRF behaviour and dirty-state reset after a successful save.
-- Verify the standalone hierarchical **internal-page picker** against a real SiteTree, including keyboard navigation, deep trees and search result limits.
+- Verify the **native TreeDropdownField** is mounted and receives selection changes in the CMS, including keyboard navigation, searching and switching between menu items.
 - Audit the server-side hierarchy validation, transaction semantics and optimistic-revision race behaviour.
 - Verify permissions and FormAction CSRF protection with an authenticated and unauthenticated integration test.
 - Test nested global template iteration, valid URL resolution, no unpublished page leaks, save conflict behaviour and missing-link handling.

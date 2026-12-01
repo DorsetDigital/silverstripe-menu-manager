@@ -16,6 +16,7 @@ use SilverStripe\Forms\Form;
 use SilverStripe\Forms\FormAction;
 use SilverStripe\Forms\HiddenField;
 use SilverStripe\Forms\LiteralField;
+use SilverStripe\Forms\TreeDropdownField;
 use SilverStripe\Security\Permission;
 use SilverStripe\View\Requirements;
 
@@ -50,8 +51,15 @@ class MenuManagerAdmin extends LeftAndMain
                 . '<div data-mm-menu-header></div>'
                 . '<div class="dd-mm-workspace">'
                 . '<div class="dd-mm-tree-panel"></div>'
-                . '<div class="dd-mm-details-panel"></div>'
-                . '</div></section></div></div>')
+                . '<div class="dd-mm-details-panel">'
+                . '<div data-mm-item-controls></div>'),
+            // Permanent native CMS field. The editor only toggles visibility and
+            // reads/writes the selected ID; its React DOM is never reconstructed.
+            TreeDropdownField::create('MenuItemPageID', 'Internal page', SiteTree::class)
+                ->setHasEmptyDefault(true)
+                ->addExtraClass('no-change-track dd-mm-native-page'),
+            LiteralField::create('MenuManagerEnd',
+                '</div></div></section></div></div>')
         );
         $actions = FieldList::create(
             FormAction::create('saveMenuState', 'Save all')->addExtraClass('btn btn-primary')
