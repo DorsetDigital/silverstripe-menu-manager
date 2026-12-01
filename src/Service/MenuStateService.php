@@ -8,7 +8,7 @@ use DorsetDigital\MenuManager\Model\Menu;
 use DorsetDigital\MenuManager\Model\MenuItem;
 use DomainException;
 use RuntimeException;
-use SilverStripe\CMS\Model\SiteTree;
+use SilverStripe\LinkField\Models\Link;
 use SilverStripe\ORM\DB;
 
 /**
@@ -28,12 +28,7 @@ class MenuStateService
                 'id' => (int) $item->ID,
                 'title' => (string) $item->Title,
                 'type' => (string) $item->LinkType,
-                'pageId' => (int) $item->PageID,
-                'pageTitle' => $item->PageID && $item->Page()->exists()
-                    ? (string) ($item->Page()->MenuTitle ?: $item->Page()->Title)
-                    : '',
-                'url' => (string) $item->ExternalURL,
-                'openInNew' => (bool) $item->OpenInNew,
+                'linkTargetId' => $item->LinkType === 'link' ? (int) $item->LinkTargetID : 0,
                 'children' => [],
             ];
         }
@@ -148,11 +143,21 @@ class MenuStateService
             $item->ParentID = $parentId;
             $item->Title = $row['title'];
             $item->LinkType = $row['type'];
-            $item->PageID = $row['type'] === 'page' ? $row['pageId'] : 0;
-            $item->ExternalURL = $row['type'] === 'url' ? $row['url'] : '';
-            $item->OpenInNew = $row['openInNew'];
+            $item->LinkTargetID = $row['type'] === 'link' ? $row['linkTargetId'] : 0;
+            // Links must belong to the same persisted menu item. An existing
+            // link cannot be transferred or forged by submitting its ID.
+            if ($item->LinkTargetID) {
+                $link = Link::get()->byID($item->LinkTargetID);
+                if (!$link || (int) $link->OwnerID !== (int) $item->ID
+                    || $link->OwnerClass !== MenuItem::class || $link->OwnerRelation !== 'LinkTarget') {
+                    throw new DomainException('This link does not belong to the selected menu item.');
+                }
+            }
             $item->Sort = $position + 1;
             $item->write();
+            // Menu items are unversioned; this explicitly publishes the owned,
+            // versioned LinkTarget through Silverstripe's RecursivePublishable API.
+            $item->publishRecursive();
             $kept[(int) $item->ID] = true;
             $this->writeItems($row['children'], $menuId, (int) $item->ID, $oldItems, $kept);
         }
@@ -211,17 +216,16 @@ class MenuStateService
             $count++;
             $row['title'] = $row['title'] ?? '';
             $row['type'] = $row['type'] ?? null;
-            $row['url'] = $row['url'] ?? '';
-            $row['openInNew'] = $row['openInNew'] ?? false;
-            $row['pageId'] = $this->integer($row['pageId'] ?? 0);
-            if (!is_string($row['title']) || mb_strlen($row['title']) > 255 || !in_array($row['type'], ['page', 'url', 'heading'], true) || !is_string($row['url']) || !is_bool($row['openInNew'])) {
+            $row['linkTargetId'] = $this->integer($row['linkTargetId'] ?? 0);
+            if (!is_string($row['title']) || mb_strlen($row['title']) > 255
+                || !in_array($row['type'], ['link', 'heading'], true) || $row['linkTargetId'] < 0) {
                 throw new DomainException('Invalid menu item fields.');
             }
-            if ($row['type'] === 'page' && ($row['pageId'] <= 0 || !SiteTree::get()->byID($row['pageId']))) {
-                throw new DomainException('Please select a valid internal page.');
+            if ($row['type'] === 'heading') {
+                $row['linkTargetId'] = 0;
             }
-            if ($row['type'] === 'url' && (!preg_match('#^https?://#i', $row['url']) || !filter_var($row['url'], FILTER_VALIDATE_URL))) {
-                throw new DomainException('External URL must start with http:// or https://.');
+            if ($row['id'] <= 0 && $row['linkTargetId'] !== 0) {
+                throw new DomainException('Save this menu item before selecting a link target.');
             }
             if (!is_array($row['children'] ?? null)) {
                 throw new DomainException('Invalid child items.');
