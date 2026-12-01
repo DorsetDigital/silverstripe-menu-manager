@@ -292,6 +292,9 @@
       }
       return null;
     }
+    function itemDisplayTitle(item) {
+      return item.title || item.linkTitle || (item.type === 'link' ? 'New link' : 'Untitled');
+    }
     function branchDepth(item) {
       return 1 + Math.max(0, ...item.children.map(branchDepth));
     }
@@ -319,7 +322,7 @@
     }
     function removeItem(id) {
       const found = findItem(id);
-      if (!found || !confirm('Delete "' + found.item.title + '" and its children?')) return;
+      if (!found || !confirm('Delete "' + itemDisplayTitle(found.item) + '" and its children?')) return;
       found.siblings.splice(found.index, 1);
       selectedId = null;
       markChanged();
@@ -335,12 +338,12 @@
       picker.add(new Option('Top level', 'root'));
       eachItem(menu.items, (item, depth) => {
         if (!excluded.has(item.id) && depth + branchDepth(found.item) <= menu.maxDepth) {
-          picker.add(new Option('  '.repeat(depth) + item.title, String(item.id)));
+          picker.add(new Option('  '.repeat(depth) + itemDisplayTitle(item), String(item.id)));
         }
       });
       picker.value = found.parent ? String(found.parent.id) : 'root';
       dialog.querySelector('[data-mm-move-description]').textContent =
-        'Move "' + found.item.title + '" and its children under:';
+        'Move "' + itemDisplayTitle(found.item) + '" and its children under:';
       dialog.showModal();
     }
     function commitMove() {
@@ -394,7 +397,7 @@
         toggle.className = 'dd-mm-toggle';
         toggle.disabled = !item.children.length;
         toggle.textContent = item.children.length ? (collapsed.has(item.id) ? '▸' : '▾') : '';
-        toggle.setAttribute('aria-label', 'Toggle children of ' + item.title);
+        toggle.setAttribute('aria-label', 'Toggle children of ' + itemDisplayTitle(item));
         toggle.setAttribute('aria-expanded', String(!collapsed.has(item.id)));
         toggle.addEventListener('click', () => {
           if (collapsed.has(item.id)) collapsed.delete(item.id);
@@ -414,7 +417,7 @@
         actions.className = 'dd-mm-actions';
         const summary = document.createElement('summary');
         summary.textContent = '⋯';
-        summary.setAttribute('aria-label', 'Actions for ' + item.title);
+        summary.setAttribute('aria-label', 'Actions for ' + itemDisplayTitle(item));
         actions.append(summary);
         const list = document.createElement('div');
         list.className = 'dd-mm-action-list';
