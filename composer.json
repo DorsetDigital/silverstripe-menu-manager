@@ -1,0 +1,22 @@
+{
+  "name": "dorsetdigital/silverstripe-menu-manager",
+  "description": "Reusable hierarchical menu manager for Silverstripe CMS 6",
+  "type": "silverstripe-vendormodule",
+  "license": "BSD-3-Clause",
+  "require": {
+    "php": "^8.2",
+    "silverstripe/framework": "^6.0",
+    "silverstripe/admin": "^3.0",
+    "silverstripe/cms": "^6.0"
+  },
+  "autoload": {
+    "psr-4": {
+      "DorsetDigital\\MenuManager\\": "src/"
+    }
+  },
+  "extra": {
+    "expose": [
+      "client/dist"
+    ]
+  }
+}

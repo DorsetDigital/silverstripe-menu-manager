@@ -1,0 +1,424 @@
+(() => {
+  'use strict';
+
+  const initialised = new WeakSet();
+  const deepCopy = value => JSON.parse(JSON.stringify(value));
+  const escapeHTML = value => String(value).replace(/[&<>"']/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[c]));
+
+  function init(root) {
+    if (initialised.has(root)) return;
+    const form = root.closest('form');
+    const field = form?.querySelector('[name="MenuState"]');
+    if (!form || !field) return;
+
+    let original;
+    try { original = JSON.parse(field.value); } catch { root.textContent = 'Could not load menu data.'; return; }
+    if (!original || !Array.isArray(original.menus)) return;
+    initialised.add(root);
+
+    let working = deepCopy(original);
+    let activeKey = working.menus[0]?.key || null;
+    let selectedId = null;
+    let movingId = null;
+    let nextTemporaryId = -1;
+    const collapsed = new Set();
+
+    const saveButton = form.querySelector('[name="action_saveMenuState"]');
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const currentMenu = () => working.menus.find(m => m.key === activeKey);
+    const originalMenu = key => original.menus.find(m => m.key === key);
+    const modified = menu => !same(menu, originalMenu(menu.key));
+    const dirty = () => !same(working.menus, original.menus);
+    const status = message => {
+      const el = root.querySelector('[data-mm-status]');
+      if (el) el.textContent = message;
+    };
+    function synchronize() {
+      field.value = JSON.stringify(working);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      field.dispatchEvent(new Event('change', { bubbles: true }));
+      if (saveButton) saveButton.disabled = !dirty();
+    }
+    function eachItem(items, callback, level = 1, parent = null) {
+      for (const item of items) {
+        callback(item, level, parent);
+        eachItem(item.children, callback, level + 1, item);
+      }
+    }
+    function findItem(id, items = currentMenu()?.items || [], parent = null, level = 1) {
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].id === id) return { item: items[i], siblings: items, index: i, parent, level };
+        const nested = findItem(id, items[i].children, items[i], level + 1);
+        if (nested) return nested;
+      }
+      return null;
+    }
+    function branchDepth(item) {
+      return 1 + Math.max(0, ...item.children.map(branchDepth));
+    }
+    function descendants(item) {
+      const result = new Set([item.id]);
+      eachItem(item.children, child => result.add(child.id));
+      return result;
+    }
+    function button(label, action, disabled = false) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'dd-mm-button';
+      b.textContent = label;
+      b.disabled = disabled;
+      b.addEventListener('click', action);
+      return b;
+    }
+    function markChanged() { synchronize(); render(); }
+    function moveSibling(id, offset) {
+      const found = findItem(id);
+      if (!found) return;
+      const next = found.index + offset;
+      if (next < 0 || next >= found.siblings.length) return;
+      [found.siblings[found.index], found.siblings[next]] = [found.siblings[next], found.siblings[found.index]];
+      markChanged();
+    }
+    function removeItem(id) {
+      const found = findItem(id);
+      if (!found || !confirm('Delete "' + found.item.title + '" and its children?')) return;
+      found.siblings.splice(found.index, 1);
+      selectedId = null;
+      markChanged();
+    }
+    function openMove(id) {
+      const menu = currentMenu(), found = findItem(id);
+      if (!found) return;
+      movingId = id;
+      const excluded = descendants(found.item);
+      const dialog = root.querySelector('[data-mm-dialog]');
+      const picker = dialog.querySelector('select');
+      picker.replaceChildren();
+      picker.add(new Option('Top level', 'root'));
+      eachItem(menu.items, (item, depth) => {
+        if (!excluded.has(item.id) && depth + branchDepth(found.item) <= menu.maxDepth) {
+          picker.add(new Option('  '.repeat(depth) + item.title, String(item.id)));
+        }
+      });
+      picker.value = found.parent ? String(found.parent.id) : 'root';
+      dialog.querySelector('[data-mm-move-description]').textContent =
+        'Move "' + found.item.title + '" and its children under:';
+      dialog.showModal();
+    }
+    function commitMove() {
+      const dialog = root.querySelector('[data-mm-dialog]');
+      const target = dialog.querySelector('select').value;
+      const found = findItem(movingId);
+      if (!found) return dialog.close();
+      const parent = target === 'root' ? null : findItem(Number(target));
+      if (target !== 'root' && !parent) return;
+      const destination = parent ? parent.item.children : currentMenu().items;
+      if (destination === found.siblings) return dialog.close();
+      if (parent && (descendants(found.item).has(parent.item.id) ||
+        parent.level + branchDepth(found.item) > currentMenu().maxDepth)) return;
+      found.siblings.splice(found.index, 1);
+      destination.push(found.item);
+      dialog.close();
+      markChanged();
+    }
+    function newItem() {
+      return { id: nextTemporaryId--, title: 'New link', type: 'heading',
+        pageId: 0, url: '', openInNew: false, children: [] };
+    }
+    function renderTree(items, parentId, depth) {
+      const ul = document.createElement('ul');
+      ul.className = parentId === null ? 'dd-mm-root' : 'dd-mm-branch';
+      ul.dataset.parent = parentId === null ? 'root' : String(parentId);
+      items.forEach((item, index) => {
+        const li = document.createElement('li');
+        li.className = 'dd-mm-node';
+        li.dataset.id = String(item.id);
+        const row = document.createElement('div');
+        row.className = 'dd-mm-row';
+        row.setAttribute('aria-selected', String(selectedId === item.id));
+
+        const drag = document.createElement('span');
+        drag.className = 'dd-mm-drag';
+        drag.textContent = '⠿';
+        drag.title = 'Drag to reorder within this level';
+        drag.draggable = true;
+        drag.addEventListener('dragstart', event => {
+          event.stopPropagation();
+          event.dataTransfer.setData('text/plain', JSON.stringify({
+            id: item.id, parent: parentId === null ? 'root' : parentId
+          }));
+          event.dataTransfer.effectAllowed = 'move';
+        });
+        row.append(drag);
+
+        const toggle = document.createElement('button');
+        toggle.type = 'button';
+        toggle.className = 'dd-mm-toggle';
+        toggle.disabled = !item.children.length;
+        toggle.textContent = item.children.length ? (collapsed.has(item.id) ? '▸' : '▾') : '';
+        toggle.setAttribute('aria-label', 'Toggle children of ' + item.title);
+        toggle.setAttribute('aria-expanded', String(!collapsed.has(item.id)));
+        toggle.addEventListener('click', () => {
+          if (collapsed.has(item.id)) collapsed.delete(item.id);
+          else collapsed.add(item.id);
+          render();
+        });
+        row.append(toggle);
+
+        const label = document.createElement('button');
+        label.type = 'button';
+        label.className = 'dd-mm-row-label';
+        label.innerHTML = escapeHTML(item.title || 'Untitled') + '<small>' +
+          escapeHTML(item.type === 'heading' ? 'Heading only' :
+            item.type === 'page' ? 'Page ID: ' + item.pageId : item.url) + '</small>';
+        label.addEventListener('click', () => { selectedId = item.id; render(); });
+        row.append(label);
+
+        const actions = document.createElement('details');
+        actions.className = 'dd-mm-actions';
+        const summary = document.createElement('summary');
+        summary.textContent = '⋯';
+        summary.setAttribute('aria-label', 'Actions for ' + item.title);
+        actions.append(summary);
+        const list = document.createElement('div');
+        list.className = 'dd-mm-action-list';
+        const action = (text, handler, disabled = false) => {
+          const b = document.createElement('button');
+          b.type = 'button'; b.textContent = text; b.disabled = disabled;
+          b.addEventListener('click', handler); list.append(b);
+        };
+        action('Move up', () => moveSibling(item.id, -1), index === 0);
+        action('Move down', () => moveSibling(item.id, 1), index === items.length - 1);
+        action('Move to…', () => openMove(item.id));
+        action('Delete…', () => removeItem(item.id));
+        actions.append(list); row.append(actions);
+        li.append(row);
+
+        // Reordering uses matching parent IDs and never changes the hierarchy.
+        row.addEventListener('dragover', event => {
+          if (!event.dataTransfer.types.includes('text/plain')) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'move';
+        });
+        row.addEventListener('drop', event => {
+          event.preventDefault(); event.stopPropagation();
+          let source;
+          try { source = JSON.parse(event.dataTransfer.getData('text/plain')); } catch { return; }
+          const thisParent = parentId === null ? 'root' : parentId;
+          if (source.parent !== thisParent || source.id === item.id) return;
+          const origin = items.findIndex(x => x.id === source.id);
+          const destination = items.findIndex(x => x.id === item.id);
+          if (origin < 0 || destination < 0) return;
+          const [moving] = items.splice(origin, 1);
+          items.splice(destination, 0, moving);
+          markChanged();
+        });
+        if (item.children.length && !collapsed.has(item.id)) {
+          li.append(renderTree(item.children, item.id, depth + 1));
+        }
+        ul.append(li);
+      });
+      return ul;
+    }
+    function itemEditor(container) {
+      const found = findItem(selectedId);
+      if (!found) {
+        const p = document.createElement('p');
+        p.textContent = 'Select an item to edit its label and link.';
+        container.append(p); return;
+      }
+      const item = found.item;
+      const section = document.createElement('section');
+      section.className = 'dd-mm-item-editor';
+      const title = document.createElement('h3'); title.textContent = 'Edit menu item'; section.append(title);
+      function field(label, type, value, update, options = []) {
+        const text = document.createElement('label');
+        text.textContent = label;
+        const input = type === 'select' ? document.createElement('select') : document.createElement('input');
+        input.id = 'dd-mm-' + label.toLowerCase().replace(/\W+/g, '-');
+        text.htmlFor = input.id;
+        if (type === 'select') {
+          options.forEach(([value, label]) => input.add(new Option(label, value)));
+        } else { input.type = type; }
+        if (type === 'checkbox') input.checked = Boolean(value);
+        else input.value = value;
+        input.addEventListener('change', () => {
+          update(type === 'checkbox' ? input.checked : input.value);
+          markChanged();
+        });
+        section.append(text, input);
+      }
+      field('Label', 'text', item.title, v => item.title = v);
+      field('Link type', 'select', item.type, v => {
+        item.type = v; item.pageId = 0; item.url = '';
+      }, [['heading', 'Heading only'], ['page', 'Internal page'], ['url', 'External URL']]);
+      if (item.type === 'page') {
+        const pickerLabel = document.createElement('label');
+        pickerLabel.textContent = 'Internal page';
+        pickerLabel.htmlFor = 'dd-mm-page-search';
+        const search = document.createElement('input');
+        search.id = 'dd-mm-page-search';
+        search.type = 'search';
+        search.autocomplete = 'off';
+        search.placeholder = 'Search pages by title…';
+        search.value = item.pageTitle || (item.pageId ? 'Page #' + item.pageId : '');
+        const options = document.createElement('select');
+        options.size = 6;
+        options.setAttribute('aria-label', 'Matching pages');
+        options.hidden = true;
+        let requestCounter = 0;
+        let searchTimer;
+        search.addEventListener('input', () => {
+          const query = search.value.trim();
+          item.pageId = 0;
+          item.pageTitle = '';
+          // Invalidated selection is itself a change, even before a new page
+          // is chosen. Keep the save/leave warning in sync without rerendering
+          // and stealing focus from the search input.
+          synchronize();
+          status('Unsaved changes');
+          clearTimeout(searchTimer);
+          options.hidden = true;
+          if (query.length < 2) return;
+          searchTimer = setTimeout(async () => {
+            const requestId = ++requestCounter;
+            try {
+              const endpoint = root.dataset.pageSearchUrl;
+              if (!endpoint) return;
+              const url = endpoint + (endpoint.includes('?') ? '&' : '?') +
+                'q=' + encodeURIComponent(query);
+              const response = await fetch(url, { credentials: 'same-origin' });
+              if (!response.ok) throw Error('Page lookup failed');
+              const results = await response.json();
+              if (requestId !== requestCounter || search.value.trim() !== query) return;
+              options.replaceChildren();
+              for (const page of results) {
+                options.add(new Option(page.title + ' — ' + page.path, String(page.id)));
+                options.lastElementChild.dataset.pageTitle = page.title;
+              }
+              options.hidden = results.length === 0;
+            } catch {
+              options.hidden = true;
+            }
+          }, 200);
+        });
+        options.addEventListener('change', () => {
+          const choice = options.selectedOptions[0];
+          if (!choice) return;
+          item.pageId = Number(choice.value);
+          item.pageTitle = choice.dataset.pageTitle || choice.textContent;
+          markChanged();
+        });
+        section.append(pickerLabel, search, options);
+      }
+      if (item.type === 'url') field('External URL', 'url', item.url, v => item.url = v);
+      if (item.type !== 'heading') {
+        field('Open in new tab', 'checkbox', item.openInNew, v => item.openInNew = v);
+      }
+      container.append(section);
+    }
+    function render() {
+      const menu = currentMenu();
+      root.replaceChildren();
+      const layout = document.createElement('div'); layout.className = 'dd-mm-layout';
+      const sidebar = document.createElement('aside'); sidebar.className = 'dd-mm-sidebar';
+      const sh = document.createElement('h3'); sh.textContent = 'Menus'; sidebar.append(sh);
+      for (const entry of working.menus) {
+        const tab = document.createElement('button'); tab.type = 'button';
+        tab.className = 'dd-mm-tab'; tab.setAttribute('aria-current', String(activeKey === entry.key));
+        tab.textContent = entry.title;
+        if (modified(entry)) {
+          const badge = document.createElement('span');
+          badge.className = 'dd-mm-modified'; badge.textContent = 'Modified'; tab.append(badge);
+        }
+        tab.addEventListener('click', () => { activeKey = entry.key; selectedId = null; collapsed.clear(); render(); });
+        sidebar.append(tab);
+      }
+      sidebar.append(button('+ Add menu', () => {
+        const title = prompt('Menu name');
+        if (!title?.trim()) return;
+        const key = prompt('Stable menu key (lowercase)', title.toLowerCase().replace(/[^a-z0-9]+/g, '-'));
+        if (!key || !/^[a-z][a-z0-9_-]*$/.test(key) || working.menus.some(m => m.key === key)) {
+          alert('Menu key must be unique and contain lowercase letters, numbers, hyphens or underscores.'); return;
+        }
+        working.menus.push({ id: nextTemporaryId--, key, title: title.trim(), maxDepth: 4, items: [] });
+        activeKey = key; selectedId = null; markChanged();
+      }));
+      const revert = button('Revert all changes', () => {
+        if (!dirty() || !confirm('Discard all unsaved menu changes?')) return;
+        working = deepCopy(original); activeKey = working.menus[0]?.key || null;
+        selectedId = null; collapsed.clear(); markChanged();
+      }, !dirty());
+      sidebar.append(revert);
+      const status = document.createElement('p');
+      status.className = 'dd-mm-status'; status.dataset.mmStatus = '';
+      status.setAttribute('role', 'status');
+      status.textContent = dirty() ? 'Unsaved changes' : 'All changes saved';
+      sidebar.append(status);
+
+      const content = document.createElement('section'); content.className = 'dd-mm-content';
+      if (menu) {
+        const header = document.createElement('h3'); header.textContent = menu.title;
+        if (modified(menu)) {
+          const mod = document.createElement('span'); mod.className = 'dd-mm-modified';
+          mod.textContent = 'Modified'; header.append(' ', mod);
+        }
+        content.append(header);
+        const keyInfo = document.createElement('p');
+        keyInfo.className = 'dd-mm-key';
+        const keyLabel = document.createElement('span');
+        keyLabel.textContent = 'Menu key: ';
+        const keyValue = document.createElement('code');
+        keyValue.textContent = menu.key;
+        keyInfo.append(keyLabel, keyValue);
+        content.append(keyInfo);
+        const tools = document.createElement('div'); tools.className = 'dd-mm-toolbox';
+        tools.append(button('+ Add link', () => {
+          const item = newItem(); menu.items.push(item); selectedId = item.id; markChanged();
+        }));
+        tools.append(button('+ Add child', () => {
+          const found = findItem(selectedId);
+          if (!found) return;
+          if (found.level >= menu.maxDepth) return alert('Maximum depth reached.');
+          const item = newItem(); found.item.children.push(item);
+          collapsed.delete(found.item.id); selectedId = item.id; markChanged();
+        }, selectedId === null));
+        tools.append(button('Delete menu…', () => {
+          if (!confirm('Delete "' + menu.title + '" and all its items?')) return;
+          working.menus.splice(working.menus.indexOf(menu), 1);
+          activeKey = working.menus[0]?.key || null; selectedId = null; markChanged();
+        }));
+        content.append(tools, renderTree(menu.items, null, 1));
+        itemEditor(content);
+      } else {
+        content.textContent = 'Create a menu to begin.';
+      }
+      layout.append(sidebar, content);
+      root.append(layout);
+
+      const dialog = document.createElement('dialog'); dialog.className = 'dd-mm-dialog';
+      dialog.dataset.mmDialog = '';
+      const heading = document.createElement('h3'); heading.textContent = 'Move item';
+      const description = document.createElement('p'); description.dataset.mmMoveDescription = '';
+      const picker = document.createElement('select'); picker.setAttribute('aria-label', 'New parent');
+      const actions = document.createElement('div'); actions.className = 'dd-mm-dialog-actions';
+      actions.append(button('Cancel', () => dialog.close()), button('Move item', commitMove));
+      dialog.append(heading, description, picker, actions); root.append(dialog);
+      if (saveButton) saveButton.disabled = !dirty();
+    }
+
+    render();
+    synchronize();
+  }
+
+  function scan() {
+    document.querySelectorAll('[data-menu-manager]').forEach(init);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', scan);
+  else scan();
+
+  // Silverstripe replaces CMS form fragments via AJAX. Reinitialise only new roots.
+  new MutationObserver(scan).observe(document.documentElement, { childList: true, subtree: true });
+})();

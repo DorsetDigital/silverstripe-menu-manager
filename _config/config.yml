@@ -1,0 +1,6 @@
+---
+Name: dorsetdigital-menu-manager
+---
+SilverStripe\Core\Injector\Injector:
+  DorsetDigital\MenuManager\Service\NavigationService:
+    class: DorsetDigital\MenuManager\Service\NavigationService
