@@ -26,6 +26,17 @@
     const collapsed = new Set();
 
     let saving = false;
+    // Keep the real Silverstripe FormAction in its native bottom toolbar.
+    // Intercept its click before entwine's default AJAX form submission; our
+    // JSON save returns the canonical state required to clear MODIFIED badges.
+    const saveAction = form.querySelector('[name="action_saveMenuState"]');
+    if (saveAction) {
+      saveAction.addEventListener('click', event => {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        saveAll();
+      }, true);
+    }
     // The native Silverstripe TreeDropdownField is rendered once by PHP.
     // Never move or rebuild it: entwine owns its React root.
     const tree = root.querySelector('.TreeDropdownField');
@@ -564,14 +575,14 @@
       }
       sidebar.append(button('+ Add menu', () => openCreateMenuDialog()));
 
-      const saveControl = button(saving ? 'Saving…' : 'Save all', saveAll, saving || !dirty());
-      saveControl.className = 'btn btn-primary dd-mm-save';
-      sidebar.append(saveControl);
       const status = document.createElement('p');
       status.className = 'dd-mm-status'; status.dataset.mmStatus = '';
       status.setAttribute('role', 'status');
-      status.textContent = dirty() ? 'Unsaved changes' : 'All changes saved';
+      status.textContent = saving ? 'Saving…' : (dirty() ? 'Unsaved changes' : 'All changes saved');
       sidebar.append(status);
+      if (saveAction) {
+        saveAction.disabled = saving || !dirty();
+      }
 
       header.replaceChildren();
       treeArea.replaceChildren();
