@@ -66,10 +66,14 @@
     }
     // React can replace the tree's input after initialisation. Prevent those
     // transient controls from making the shared form appear permanently dirty.
-    treePicker?.addEventListener('change', event => {
-      event.stopPropagation();
-      readControlChange('pageId');
-    });
+    if (treePicker && window.jQuery) {
+      // Silverstripe emits jQuery's synthetic change from the React widget.
+      // Delegate from the stable root, not a transient inner input.
+      window.jQuery(treePicker).on('change.ddMenuManager', 'input', event => {
+        event.stopPropagation();
+        readControlChange('pageId');
+      });
+    }
     let syncingControls = false;
     function setControls(item) {
       syncingControls = true;
