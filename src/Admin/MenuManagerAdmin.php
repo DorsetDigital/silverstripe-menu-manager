@@ -84,7 +84,7 @@ class MenuManagerAdmin extends LeftAndMain
 
             // This includes real persisted IDs and the new concurrency revision.
             return $this->jsonResponse(['ok' => true, 'state' => $service->snapshot()]);
-        } catch (\\JsonException $e) {
+        } catch (\JsonException $e) {
             return $this->jsonResponse(['ok' => false, 'error' => 'Invalid menu JSON.'], 422);
         } catch (DomainException $e) {
             $status = str_contains($e->getMessage(), 'changed since you opened') ? 409 : 422;
