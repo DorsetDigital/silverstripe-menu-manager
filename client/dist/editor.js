@@ -757,7 +757,9 @@
         menuRow.append(menuActions);
         sidebar.append(menuRow);
       }
-      sidebar.append(button('+ Add menu', () => openCreateMenuDialog()));
+      const addMenu = button('+ Add menu', () => openCreateMenuDialog());
+      addMenu.classList.add('dd-mm-add-menu', 'dd-mm-button-primary');
+      sidebar.append(addMenu);
 
       const status = document.createElement('p');
       status.className = 'dd-mm-status'; status.dataset.mmStatus = '';
