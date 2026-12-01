@@ -95,7 +95,7 @@ The CMS shell, authentication, FormAction CSRF validation, DataObjects and trans
 - **Save all** submits `MenuState` and the CMS form's `SecurityID` to the existing protected `EditForm` action. The action responds with JSON and, on success, an authoritative snapshot containing real IDs and the current revision.
 - Client-side **MODIFIED** badges are calculated against the last successfully saved snapshot. Errors and revision conflicts leave edits intact and visible.
 - The editor refreshes Silverstripe's own dirty-form tracker after a successful save so CMS navigation warnings continue to work.
-- The internal page picker is Silverstripe's native `TreeDropdownField` targeting `SiteTree`. It is rendered once in the CMS form and remains mounted as menu items change. The editor synchronises only the selected page ID with the JSON menu state; the field is excluded from independent change tracking.
+- The link target editor is Silverstripe's native `LinkField`, loaded for the selected persisted MenuItem. Its owner is the actual MenuItem record; the link record is published by the menu's Save all action.
 - Menus are unversioned and take effect on save; a static frontend must rebuild to receive changes.
 
 ## DDEV smoke test before releasing
