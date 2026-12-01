@@ -88,7 +88,7 @@ class MenuStateService
     /**
      * @throws DomainException on malformed or stale data.
      */
-    public function save(array $payload): void
+    public function save(array $payload): array
     {
         if (!isset($payload['menus'], $payload['revision']) || !is_array($payload['menus']) || !is_string($payload['revision'])) {
             throw new DomainException('Invalid menu submission.');
@@ -113,6 +113,7 @@ class MenuStateService
 
             $keptMenus = [];
             $keptItems = [];
+            $idMap = [];
             foreach ($plans as $index => $plan) {
                 $id = $plan['id'];
                 $menu = $id > 0 ? ($oldMenuIds[$id] ?? null) : Menu::create();
@@ -124,9 +125,12 @@ class MenuStateService
                 $menu->MaximumDepth = $plan['maxDepth'];
                 $menu->Sort = $index + 1;
                 $menu->write();
+                if ($id <= 0) {
+                    $idMap[(string) $id] = (int) $menu->ID;
+                }
                 $keptMenus[(int) $menu->ID] = true;
 
-                $this->writeItems($plan['items'], (int) $menu->ID, 0, $oldItems, $keptItems);
+                $this->writeItems($plan['items'], (int) $menu->ID, 0, $oldItems, $keptItems, $idMap);
             }
 
             // Remove stale items before menus. Deleting a menu cannot orphan its items.
@@ -141,13 +145,14 @@ class MenuStateService
                 }
             }
             $db->transactionEnd();
+            return $idMap;
         } catch (\Throwable $e) {
             $db->transactionRollback();
             throw $e;
         }
     }
 
-    private function writeItems(array $items, int $menuId, int $parentId, array $oldItems, array &$kept): void
+    private function writeItems(array $items, int $menuId, int $parentId, array $oldItems, array &$kept, array &$idMap): void
     {
         foreach ($items as $position => $row) {
             $id = $row['id'];
@@ -166,11 +171,14 @@ class MenuStateService
             }
             $item->Sort = $position + 1;
             $item->write();
+            if ($id <= 0) {
+                $idMap[(string) $id] = (int) $item->ID;
+            }
             // Menu items are unversioned; this explicitly publishes the owned,
             // versioned LinkTarget through Silverstripe's RecursivePublishable API.
             $item->publishRecursive();
             $kept[(int) $item->ID] = true;
-            $this->writeItems($row['children'], $menuId, (int) $item->ID, $oldItems, $kept);
+            $this->writeItems($row['children'], $menuId, (int) $item->ID, $oldItems, $kept, $idMap);
         }
     }
 
