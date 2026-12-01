@@ -117,7 +117,8 @@ The CMS interface supports Silverstripe's built-in internationalisation. Labels,
 dialogs, save feedback and validation messages use the current CMS locale;
 English is the fallback.
 
-To add a translation, supply the equivalent keys in `lang/<locale>.yml` for PHP
+English, German and Dutch translations are included. To add another language,
+supply the equivalent keys in `lang/<locale>.yml` for PHP
 and `client/lang/<locale>.js` for the JavaScript editor. The JavaScript files
 use `ss.i18n.addDictionary()`, and the module automatically loads the relevant
 locale dictionary. See the [Silverstripe i18n guide](https://docs.silverstripe.org/en/6/developer_guides/i18n/).
