@@ -144,11 +144,28 @@
         // Its entwine refresh redraws React content, which we observe without
         // replacing the React-owned nodes.
         let userOpenedField = false;
+        let lastValue = Number(input.value || 0);
+        let modalWasOpen = false;
         linkHost.addEventListener('click', () => { userOpenedField = true; });
         const inspect = () => {
           if (request !== linkRequest || !userOpenedField) return;
           const value = Number(input.value || 0);
           if (!Number.isSafeInteger(value) || value < 0) return;
+
+          // Opening the link-type picker or editing modal also redraws React.
+          // These are NOT saves. Wait until the new LinkField relation has an
+          // actual ID, or an existing edit modal has closed.
+          const modalOpen = !!linkHost.querySelector('[role="dialog"], .modal.show, .modal.in');
+          if (modalOpen) {
+            modalWasOpen = true;
+            return;
+          }
+          const relationChanged = value !== lastValue;
+          const editCompleted = modalWasOpen && value > 0;
+          modalWasOpen = false;
+          if (!relationChanged && !editCompleted) return;
+          lastValue = value;
+
           const current = findItem(item.id)?.item;
           if (current) current.linkTargetId = value;
           queueLinkPublish(item.id);
