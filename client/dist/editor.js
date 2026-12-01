@@ -19,11 +19,33 @@
     initialised.add(root);
 
     let working = deepCopy(original);
-    let activeKey = working.menus[0]?.key || null;
+    let activeKey = null;
     let selectedId = null;
     let movingId = null;
     let nextTemporaryId = -1;
     const collapsed = new Set();
+    let draggedItem = null;
+
+    function collapseMenu(menu) {
+      collapsed.clear();
+      if (menu) eachItem(menu.items, item => {
+        if (item.children.length) collapsed.add(item.id);
+      });
+    }
+
+    function clearDragFeedback() {
+      root.querySelectorAll('.dd-mm-drop-before, .dd-mm-drop-after, .dd-mm-dragging')
+        .forEach(element => element.classList.remove(
+          'dd-mm-drop-before', 'dd-mm-drop-after', 'dd-mm-dragging'
+        ));
+      draggedItem = null;
+    }
+    // Dropping outside the list or pressing Escape clears visual state.
+    root.addEventListener('dragend', clearDragFeedback);
+    root.addEventListener('drop', event => {
+      if (!event.target.closest('.dd-mm-row')) clearDragFeedback();
+    });
+
 
     let saving = false;
     let changeVersion = 0;
@@ -337,10 +359,10 @@
       eachItem(item.children, child => result.add(child.id));
       return result;
     }
-    function button(label, action, disabled = false) {
+    function button(label, action, disabled = false, variant = 'outline-secondary') {
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = 'btn btn-outline-secondary dd-mm-button';
+      b.className = 'btn btn-' + variant + ' dd-mm-button';
       b.textContent = label;
       b.disabled = disabled;
       b.addEventListener('click', action);
@@ -372,7 +394,7 @@
       picker.add(new Option('Top level', 'root'));
       eachItem(menu.items, (item, depth) => {
         if (!excluded.has(item.id) && depth + branchDepth(found.item) <= menu.maxDepth) {
-          picker.add(new Option('  '.repeat(depth) + itemDisplayTitle(item), String(item.id)));
+          picker.add(new Option('\u00a0\u00a0\u00a0\u00a0'.repeat(depth) + (depth ? '↳ ' : '') + itemDisplayTitle(item), String(item.id)));
         }
       });
       picker.value = found.parent ? String(found.parent.id) : 'root';
@@ -415,14 +437,19 @@
         const drag = document.createElement('span');
         drag.className = 'dd-mm-drag';
         drag.textContent = '⠿';
-        drag.title = 'Drag to reorder within this level';
+        drag.title = 'Drag to reorder within this level; use Move to… to change parent';
+        drag.setAttribute('aria-label', 'Drag ' + itemDisplayTitle(item) + ' to reorder');
         drag.draggable = true;
         drag.addEventListener('dragstart', event => {
           event.stopPropagation();
-          event.dataTransfer.setData('text/plain', JSON.stringify({
-            id: item.id, parent: parentId === null ? 'root' : parentId
-          }));
+          clearDragFeedback();
+          draggedItem = { id: item.id, parent: parentId === null ? 'root' : parentId };
+          event.dataTransfer.setData('text/plain', JSON.stringify(draggedItem));
           event.dataTransfer.effectAllowed = 'move';
+          // Dragging the handle normally previews only the tiny glyph. Use
+          // the whole visible row as the browser's native drag ghost instead.
+          event.dataTransfer.setDragImage(row, 24, row.offsetHeight / 2);
+          row.classList.add('dd-mm-dragging');
         });
         row.append(drag);
 
@@ -467,23 +494,45 @@
         actions.append(list); row.append(actions);
         li.append(row);
 
-        // Reordering uses matching parent IDs and never changes the hierarchy.
+        // Reorder only siblings. Show a precise insertion line (above/below)
+        // and never suggest a valid drop for a different parent or itself.
+        const sameParent = () => draggedItem &&
+          draggedItem.parent === (parentId === null ? 'root' : parentId) &&
+          draggedItem.id !== item.id;
+        const dropAfter = event => {
+          const bounds = row.getBoundingClientRect();
+          return event.clientY > bounds.top + bounds.height / 2;
+        };
         row.addEventListener('dragover', event => {
-          if (!event.dataTransfer.types.includes('text/plain')) return;
+          if (!draggedItem) return;
           event.preventDefault();
-          event.dataTransfer.dropEffect = 'move';
+          const valid = sameParent();
+          event.dataTransfer.dropEffect = valid ? 'move' : 'none';
+          root.querySelectorAll('.dd-mm-drop-before, .dd-mm-drop-after').forEach(node =>
+            node.classList.remove('dd-mm-drop-before', 'dd-mm-drop-after'));
+          if (valid) row.classList.add(dropAfter(event) ? 'dd-mm-drop-after' : 'dd-mm-drop-before');
+        });
+        row.addEventListener('dragleave', event => {
+          if (!row.contains(event.relatedTarget)) {
+            row.classList.remove('dd-mm-drop-before', 'dd-mm-drop-after');
+          }
         });
         row.addEventListener('drop', event => {
-          event.preventDefault(); event.stopPropagation();
-          let source;
-          try { source = JSON.parse(event.dataTransfer.getData('text/plain')); } catch { return; }
-          const thisParent = parentId === null ? 'root' : parentId;
-          if (source.parent !== thisParent || source.id === item.id) return;
+          if (!draggedItem) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const source = draggedItem;
+          const valid = sameParent();
+          const after = dropAfter(event);
+          clearDragFeedback();
+          if (!valid) return;
           const origin = items.findIndex(x => x.id === source.id);
           const destination = items.findIndex(x => x.id === item.id);
           if (origin < 0 || destination < 0) return;
+          const insertion = destination + (after ? 1 : 0) - (origin < destination + (after ? 1 : 0) ? 1 : 0);
+          if (insertion === origin) return;
           const [moving] = items.splice(origin, 1);
-          items.splice(destination, 0, moving);
+          items.splice(insertion, 0, moving);
           markChanged();
         });
         if (item.children.length && !collapsed.has(item.id)) {
@@ -677,7 +726,7 @@
         const tab = document.createElement('button'); tab.type = 'button';
         tab.className = 'dd-mm-tab'; tab.setAttribute('aria-current', String(activeKey === entry.key));
         tab.textContent = entry.title;
-        tab.addEventListener('click', () => { activeKey = entry.key; selectedId = null; collapsed.clear(); render(); });
+        tab.addEventListener('click', () => { activeKey = entry.key; selectedId = null; collapseMenu(entry); render(); });
         const menuRow = document.createElement('div');
         menuRow.className = 'dd-mm-menu-row';
         menuRow.append(tab);
@@ -697,7 +746,7 @@
           if (!confirm('Delete menu "' + entry.title + '" and all its items? This cannot be undone.')) return;
           working.menus.splice(working.menus.indexOf(entry), 1);
           if (activeKey === entry.key) {
-            activeKey = working.menus[0]?.key || null;
+            activeKey = null;
             selectedId = null;
             collapsed.clear();
           }
@@ -708,7 +757,9 @@
         menuRow.append(menuActions);
         sidebar.append(menuRow);
       }
-      sidebar.append(button('+ Add menu', () => openCreateMenuDialog()));
+      const addMenu = button('+ Add menu', () => openCreateMenuDialog(), false, 'success');
+      addMenu.classList.add('dd-mm-add-menu');
+      sidebar.append(addMenu);
 
       const status = document.createElement('p');
       status.className = 'dd-mm-status'; status.dataset.mmStatus = '';
@@ -751,19 +802,21 @@
         const tools = document.createElement('div'); tools.className = 'dd-mm-toolbox';
         tools.append(button('+ Add link', () => {
           const item = newItem(); menu.items.push(item); selectedId = item.id; markChanged(true);
-        }));
+        }, false, 'outline-success'));
         tools.append(button('+ Add child', () => {
           const found = findItem(selectedId);
           if (!found) return;
           if (found.level >= menu.maxDepth) return alert('Maximum depth reached.');
           const item = newItem(); found.item.children.push(item);
           collapsed.delete(found.item.id); selectedId = item.id; markChanged(true);
-        }, selectedId === null));
+        }, selectedId === null, 'outline-success'));
         treeArea.append(tools, renderTree(menu.items, null, 1));
         itemEditor(details);
       } else {
         const message = document.createElement('p');
-        message.textContent = 'Create a menu to begin.';
+        message.textContent = working.menus.length
+          ? 'Select a menu from the left to view its items.'
+          : 'Create a menu to begin.';
         header.append(message);
       }
       if (!root.querySelector('[data-mm-dialog]')) {
