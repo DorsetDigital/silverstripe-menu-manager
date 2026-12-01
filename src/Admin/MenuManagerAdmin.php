@@ -36,6 +36,8 @@ class MenuManagerAdmin extends LeftAndMain
 
     public function getEditForm($id = null, $fields = null)
     {
+        // Load the active CMS locale and English fallback before the editor.
+        Requirements::add_i18n_javascript('dorsetdigital/silverstripe-menu-manager:client/lang');
         Requirements::css('dorsetdigital/silverstripe-menu-manager: client/dist/editor.css');
         Requirements::javascript('dorsetdigital/silverstripe-menu-manager: client/dist/editor.js');
 
@@ -70,26 +72,26 @@ class MenuManagerAdmin extends LeftAndMain
     public function saveMenuState(HTTPRequest $request): HTTPResponse
     {
         if (!Permission::check('ADMIN')) {
-            return $this->jsonResponse(['ok' => false, 'error' => 'Permission denied.'], 403);
+            return $this->jsonResponse(['ok' => false, 'error' => _t('DDMenuManager.PERMISSION_DENIED', 'Permission denied.')], 403);
         }
 
         if (!SecurityToken::inst()->checkRequest($request)) {
-            return $this->jsonResponse(['ok' => false, 'error' => 'Invalid security token.'], 400);
+            return $this->jsonResponse(['ok' => false, 'error' => _t('DDMenuManager.INVALID_TOKEN', 'Invalid security token.')], 400);
         }
 
         try {
             $state = json_decode((string) ($request->postVar('MenuState') ?? ''), true, 512, JSON_THROW_ON_ERROR);
             if (!is_array($state)) {
-                throw new DomainException('Invalid menu data.');
+                throw new DomainException(_t('DDMenuManager.INVALID_MENU_DATA', 'Invalid menu data.'));
             }
             $service = Injector::inst()->get(MenuStateService::class);
             $idMap = $service->save($state);
 
             return $this->jsonResponse(['ok' => true, 'state' => $service->snapshot(), 'idMap' => $idMap]);
         } catch (\JsonException $e) {
-            return $this->jsonResponse(['ok' => false, 'error' => 'Invalid menu JSON.'], 422);
+            return $this->jsonResponse(['ok' => false, 'error' => _t('DDMenuManager.INVALID_MENU_JSON', 'Invalid menu JSON.')], 422);
         } catch (DomainException $e) {
-            $status = str_contains($e->getMessage(), 'changed since you opened') ? 409 : 422;
+            $status = $e->getMessage() === _t('DDMenuManager.CONFLICT', 'The menus have changed since you opened the editor. Reload before saving.') ? 409 : 422;
             return $this->jsonResponse(['ok' => false, 'error' => $e->getMessage()], $status);
         }
     }
@@ -98,15 +100,15 @@ class MenuManagerAdmin extends LeftAndMain
     public function publishLinkTarget(HTTPRequest $request): HTTPResponse
     {
         if (!Permission::check('ADMIN')) {
-            return $this->jsonResponse(['ok' => false, 'error' => 'Permission denied.'], 403);
+            return $this->jsonResponse(['ok' => false, 'error' => _t('DDMenuManager.PERMISSION_DENIED', 'Permission denied.')], 403);
         }
         if (!SecurityToken::inst()->checkRequest($request)) {
-            return $this->jsonResponse(['ok' => false, 'error' => 'Invalid security token.'], 400);
+            return $this->jsonResponse(['ok' => false, 'error' => _t('DDMenuManager.INVALID_TOKEN', 'Invalid security token.')], 400);
         }
         $id = filter_var($request->postVar('id'), FILTER_VALIDATE_INT);
         $item = $id && $id > 0 ? MenuItem::get()->byID($id) : null;
         if (!$item || !$item->canEdit()) {
-            return $this->jsonResponse(['ok' => false, 'error' => 'Menu item not found.'], 404);
+            return $this->jsonResponse(['ok' => false, 'error' => _t('DDMenuManager.ITEM_NOT_FOUND', 'Menu item not found.')], 404);
         }
         // LinkField itself owns the LinkTarget relation and its modal save.
         // publishRecursive follows $owns, making that saved draft live.
@@ -136,20 +138,20 @@ class MenuManagerAdmin extends LeftAndMain
     public function linkTargetField(HTTPRequest $request): HTTPResponse
     {
         if (!Permission::check('ADMIN')) {
-            return HTTPResponse::create('Forbidden', 403);
+            return HTTPResponse::create(_t('DDMenuManager.FORBIDDEN', 'Forbidden'), 403);
         }
 
         $id = filter_var($request->getVar('id'), FILTER_VALIDATE_INT);
         if (!$id || $id < 1) {
-            return HTTPResponse::create('Invalid menu item ID', 422);
+            return HTTPResponse::create(_t('DDMenuManager.INVALID_ITEM_ID', 'Invalid menu item ID'), 422);
         }
 
         $item = MenuItem::get()->byID($id);
         if (!$item || !$item->canEdit()) {
-            return HTTPResponse::create('Menu item not found', 404);
+            return HTTPResponse::create(_t('DDMenuManager.ITEM_NOT_FOUND_SHORT', 'Menu item not found'), 404);
         }
 
-        $linkField = LinkField::create('LinkTarget', 'Link target')
+        $linkField = LinkField::create('LinkTarget', _t('DDMenuManager.LINK_TARGET', 'Link target'))
             ->addExtraClass('no-change-track dd-mm-native-link');
 
         // loadDataFrom gives LinkField the required real owner record,
