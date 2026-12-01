@@ -60,7 +60,7 @@ See [the UI prototype](prototype/menu-editor.html) on the feature branch. Draggi
 ## Development work remaining
 
 - **Run against an actual Silverstripe 6 CMS**; verify admin form renders, saves, and that CMS unsaved-change navigation warnings fire for the single hidden JSON field.
-- Replace the current **temporary numeric Page ID input** with a real Silverstripe SiteTree picker. Do not consider the editor user-ready before this.
+- Verify the new **CMS-backed searchable internal-page picker** against a real SiteTree; improve keyboard navigation and editor feedback, and consider native TreeDropdownField integration if warranted.
 - Audit the server-side hierarchy validation, transaction semantics and optimistic-revision race behaviour.
 - Use real SiteTree selectors, permission checks and CSRF protection.
 - Test nested global template iteration, valid URL resolution, no unpublished page leaks, save conflict behaviour and missing-link handling.
