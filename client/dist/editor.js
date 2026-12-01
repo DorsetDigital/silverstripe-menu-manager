@@ -35,7 +35,9 @@
       newTab: 'MenuItemOpenInNew'
     };
     const controls = Object.fromEntries(Object.entries(fieldNames).map(([key, name]) =>
-      [key, form.querySelector('[name="' + name + '"]')]));
+      [key, key === 'newTab'
+        ? form.querySelector('input[type="checkbox"][name="' + name + '"]')
+        : form.querySelector('[name="' + name + '"]')]));
     const fieldHolders = Object.fromEntries(Object.entries(controls).map(([key, input]) =>
       [key, input?.closest('.field') || input?.closest('.form-group') || input?.parentElement || null]));
     let syncingControls = false;
