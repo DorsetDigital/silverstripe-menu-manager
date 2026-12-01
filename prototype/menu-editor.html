@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Menu Manager — Editor Prototype</title>
+<style>
+:root{font:16px/1.45 system-ui,sans-serif;color:#253342;background:#f4f6f8}
+*{box-sizing:border-box}body{margin:0}button,input,select{font:inherit}button{cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #087ea4;outline-offset:2px}
+header{background:#17324d;color:white;padding:1rem max(1rem,calc((100vw - 1100px)/2))}
+main{max-width:1100px;margin:auto;padding:1.5rem 1rem;display:grid;grid-template-columns:220px minmax(0,1fr);gap:1rem}
+aside,.panel{border:1px solid #d6dce3;background:#fff;border-radius:8px;padding:1rem}
+h1{font-size:1.3rem;margin:0}h2{font-size:1.15rem;margin:0 0 .25rem}p{margin:.25rem 0 1rem;color:#566574}
+.menu-tab{width:100%;display:block;text-align:left;border:0;background:transparent;padding:.6rem;border-radius:5px}
+.menu-tab[aria-current="true"]{background:#e9f2fa;font-weight:700}.toolbar{display:flex;flex-wrap:wrap;gap:.5rem;margin:1rem 0}
+.btn{border:1px solid #b9c5d0;background:#fff;border-radius:5px;padding:.4rem .65rem}
+.btn.primary{background:#1367a0;color:white;border-color:#1367a0}
+.tree,.children{list-style:none;padding:0;margin:0}.children{padding-left:1.6rem;margin:.25rem 0 .5rem;border-left:2px solid #e2e9ef;min-height:.5rem}
+.tree-item{margin:.3rem 0}.item-row{display:flex;gap:.35rem;align-items:center;background:#f8fafc;border:1px solid #d4dce4;border-radius:6px;padding:.35rem}
+.item-row.selected{border-color:#14659b;box-shadow:0 0 0 1px #14659b}
+.item-label{flex:1;text-align:left;background:transparent;border:0;padding:.3rem;min-width:0}
+.item-label small{display:block;color:#657483;font-size:.74rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.drag{cursor:grab;color:#64748b}.mini{padding:.25rem .4rem;font-size:.85rem;min-width:2rem}
+.item-row button[disabled]{opacity:.3;cursor:not-allowed}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 285px;gap:1rem}
+.editor{border-left:1px solid #d6dce3;padding-left:1rem}
+.editor label{display:block;font-size:.9rem;font-weight:600;margin:.65rem 0 .25rem}
+.editor input,.editor select{width:100%;padding:.45rem;border:1px solid #b7c3cf;border-radius:4px}
+.status{font-size:.9rem;color:#38566d;min-height:1.5rem}pre{max-height:220px;overflow:auto;font-size:.75rem;background:#101c2a;color:#e5e7eb;padding:1rem;border-radius:5px}
+.sortable-ghost{opacity:.4}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
+@media(max-width:850px){main{grid-template-columns:1fr}.layout{grid-template-columns:1fr}.editor{border-left:0;border-top:1px solid #d6dce3;padding:1rem 0 0}}
+</style>
+</head>
+<body>
+<header><h1>Menu Manager <span style="font-size:.75em;font-weight:400">UI prototype — not connected to Silverstripe</span></h1></header>
+<main>
+<aside aria-label="Menus">
+<h2>Menus</h2>
+<nav id="menu-tabs" aria-label="Choose menu"></nav>
+<button class="btn" type="button" id="new-menu">+ New menu</button>
+</aside>
+<section class="panel" aria-labelledby="menu-title">
+<h2 id="menu-title"></h2><p id="menu-description"></p>
+<div class="toolbar">
+<button type="button" class="btn" id="add-root">+ Add link</button>
+<button type="button" class="btn" id="add-child">+ Add child to selection</button>
+<button type="button" class="btn primary" id="save">Save menu</button>
+</div>
+<div class="layout">
+<div>
+<div id="tree" aria-label="Menu hierarchy"></div>
+<p class="status" id="status" role="status" aria-live="polite">Select an item to edit it. Drag by the handle, or use the arrow buttons.</p>
+</div>
+<div class="editor" id="editor">
+<h2>Item details</h2><p>Select an item in the tree.</p>
+</div>
+</div>
+<details style="margin-top:1rem"><summary>Inspect saved JSON (prototype only)</summary><pre id="output">Save the menu to see its data.</pre></details>
+</section>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.6/Sortable.min.js"></script>
+<script>
+"use strict";
+// In-memory UI experiment only. The real module will persist validated operations on the server.
+let nextId=30;
+const node=(id,title,type="page",destination="",children=[])=>({id,title,type,destination,children});
+const menus=[
+ {key:"footer",title:"Footer navigation",maxDepth:4,items:[
+  node(1,"Hospitals","heading","",[node(2,"London","page","/hospitals/london"),node(3,"Manchester","page","/hospitals/manchester")]),
+  node(4,"Procedures","heading","",[node(5,"Face","page","/procedures/face"),node(6,"Body","page","/procedures/body")]),
+  node(7,"About us","page","/about"),node(8,"Contact","page","/contact")
+ ]},
+ {key:"legal",title:"Legal links",maxDepth:2,items:[node(9,"Privacy","page","/privacy"),node(10,"Terms","page","/terms")]}
+];
+let active=menus[0],selectedId=null, dirty=false,sortables=[];
+const $=s=>document.querySelector(s);
+const status=message=>$("#status").textContent=message;
+function locate(id,items=active.items,parent=null){
+ for(let i=0;i<items.length;i++){
+  if(items[i].id===id)return {item:items[i],siblings:items,index:i,parent};
+  const nested=locateIn(id,items[i].children,items[i]);if(nested)return nested;
+ }return null;
+}
+function locateIn(id,items,parent){
+ for(let i=0;i<items.length;i++){
+  if(items[i].id===id)return {item:items[i],siblings:items,index:i,parent};
+  const nested=locateIn(id,items[i].children,items[i]);if(nested)return nested;
+ }return null;
+}
+function depth(item){let result=1;for(const child of item.children)result=Math.max(result,1+depth(child));return result}
+function levelOf(id,items=active.items,level=1){
+ for(const item of items){if(item.id===id)return level;const d=levelOf(id,item.children,level+1);if(d)return d}return 0
+}
+function markDirty(){dirty=true;status("Unsaved changes — select Save menu when ready.")}
+function safeLabel(text){return String(text).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+function makeButton(label,action,disabled=false){const b=document.createElement("button");b.type="button";b.className="btn mini";b.textContent=label;b.title=action;b.setAttribute("aria-label",action);b.disabled=disabled;return b}
+function buildList(items,parentId=null){
+ const ul=document.createElement("ul");ul.className=parentId===null?"tree":"children";ul.dataset.parent=parentId??"root";
+ for(const item of items){
+  const li=document.createElement("li");li.className="tree-item";li.dataset.id=item.id;
+  const row=document.createElement("div");row.className="item-row"+(selectedId===item.id?" selected":"");
+  const handle=document.createElement("span");handle.className="drag";handle.textContent="⠿";handle.title="Drag to move";handle.setAttribute("aria-hidden","true");row.append(handle);
+  const choose=makeButton("▸", "Edit "+item.title);choose.className="item-label";choose.innerHTML=safeLabel(item.title)+"<small>"+safeLabel(item.type==="heading"?"Heading only":item.destination||"No destination")+"</small>";
+  choose.addEventListener("click",()=>{selectedId=item.id;render()});row.append(choose);
+  const n=levelOf(item.id), siblings=locate(item.id).siblings, ix=locate(item.id).index;
+  const up=makeButton("↑","Move "+item.title+" up",ix===0);up.addEventListener("click",()=>moveSibling(item.id,-1));row.append(up);
+  const down=makeButton("↓","Move "+item.title+" down",ix===siblings.length-1);down.addEventListener("click",()=>moveSibling(item.id,1));row.append(down);
+  const indent=makeButton("→","Nest "+item.title+" below previous item",ix===0||n+depth(item)>active.maxDepth);indent.addEventListener("click",()=>indentItem(item.id));row.append(indent);
+  const outdent=makeButton("←","Outdent "+item.title,n===1);outdent.addEventListener("click",()=>outdentItem(item.id));row.append(outdent);
+  li.append(row,buildList(item.children,item.id));ul.append(li);
+ }
+ return ul;
+}
+function moveSibling(id,offset){const p=locate(id);if(!p)return;const j=p.index+offset;if(j<0||j>=p.siblings.length)return;[p.siblings[p.index],p.siblings[j]]=[p.siblings[j],p.siblings[p.index]];markDirty();render()}
+function indentItem(id){
+ const p=locate(id);if(!p||p.index===0)return;
+ if(levelOf(id)+depth(p.item)>active.maxDepth){status("Maximum menu depth reached.");return}
+ const previous=p.siblings[p.index-1];p.siblings.splice(p.index,1);previous.children.push(p.item);markDirty();render();
+}
+function outdentItem(id){
+ const p=locate(id);if(!p||!p.parent)return;
+ const ancestor=locate(p.parent.id);p.siblings.splice(p.index,1);ancestor.siblings.splice(ancestor.index+1,0,p.item);markDirty();render()
+}
+function serializeDom(list){return [...list.children].filter(x=>x.matches(".tree-item")).map(li=>({id:Number(li.dataset.id),children:serializeDom(li.querySelector(":scope > ul"))}))}
+function applyTree(raw,original){
+ const byId=new Map();const gather=items=>items.forEach(item=>{byId.set(item.id,item);gather(item.children)});gather(original);
+ const used=new Set();function rebuild(items,level=1){
+  return items.map(entry=>{
+   if(used.has(entry.id)||!byId.has(entry.id))throw Error("Invalid or duplicate menu item");
+   used.add(entry.id);const item=byId.get(entry.id);
+   if(level+depth(item)-1>active.maxDepth)throw Error("Maximum menu depth exceeded");
+   return {...item,children:rebuild(entry.children,level+1)};
+  });
+ }
+ const rebuilt=rebuild(raw);if(used.size!==byId.size)throw Error("Missing menu items");
+ return rebuilt;
+}
+function bindSortables(){
+ sortables.forEach(x=>x.destroy());sortables=[];
+ if(typeof Sortable==="undefined"){status("Drag-and-drop unavailable. Arrow buttons still work.");return}
+ document.querySelectorAll("#tree ul").forEach(el=>{
+  sortables.push(new Sortable(el,{group:"menu-tree",animation:130,handle:".drag",fallbackOnBody:true,swapThreshold:.65,
+   onEnd(){
+    try{
+     const proposed=serializeDom($("#tree > ul"));
+     active.items=applyTree(proposed,active.items);markDirty();render();
+    }catch(e){status(e.message);render()}
+   }
+  }));
+ });
+}
+function editor(){
+ const e=$("#editor");e.replaceChildren();
+ const heading=document.createElement("h2");heading.textContent="Item details";e.append(heading);
+ const found=selectedId===null?null:locate(selectedId);
+ if(!found){const p=document.createElement("p");p.textContent="Select an item in the tree.";e.append(p);return}
+ const item=found.item;
+ function field(label,control,onchange){const l=document.createElement("label");l.textContent=label;l.htmlFor=control.id;control.addEventListener("change",()=>{onchange(control.value);markDirty();render()});e.append(l,control)}
+ const title=document.createElement("input");title.id="item-title";title.value=item.title;field("Label",title,value=>item.title=value.trim()||"Untitled");
+ const type=document.createElement("select");type.id="item-type";
+ for(const [v,t] of [["page","Internal page"],["url","External URL"],["heading","Heading (no link)"]]){const o=document.createElement("option");o.value=v;o.textContent=t;type.append(o)}type.value=item.type;field("Link type",type,value=>item.type=value);
+ if(item.type!=="heading"){
+  const destination=document.createElement("input");destination.id="item-destination";destination.value=item.destination;
+  field(item.type==="page"?"Page (prototype: URL; production uses SiteTree relation)":"External URL",destination,value=>item.destination=value);
+ }
+ const remove=makeButton("Delete item and children","Delete "+item.title);remove.style.marginTop="1rem";remove.addEventListener("click",()=>{
+  if(!confirm('Delete "'+item.title+'" and all its child items?'))return;
+  found.siblings.splice(found.index,1);selectedId=null;markDirty();render();
+ });e.append(remove);
+}
+function render(){
+ $("#menu-title").textContent=active.title;
+ $("#menu-description").textContent="Reorder and nest links. Maximum depth: "+active.maxDepth+".";
+ const tabs=$("#menu-tabs");tabs.replaceChildren();
+ menus.forEach(menu=>{const b=document.createElement("button");b.className="menu-tab";b.textContent=menu.title;b.setAttribute("aria-current",String(menu===active));b.addEventListener("click",()=>{if(dirty&&!confirm("Discard unsaved changes preview?"))return;active=menu;selectedId=null;dirty=false;render()});tabs.append(b)});
+ const tree=$("#tree");tree.replaceChildren(buildList(active.items));editor();bindSortables();
+}
+$("#add-root").addEventListener("click",()=>{const item=node(nextId++,"New link");active.items.push(item);selectedId=item.id;markDirty();render()});
+$("#add-child").addEventListener("click",()=>{
+ const p=locate(selectedId);if(!p){status("Select a parent item first.");return}
+ if(levelOf(p.item.id)>=active.maxDepth){status("Maximum menu depth reached.");return}
+ const item=node(nextId++,"New link");p.item.children.push(item);selectedId=item.id;markDirty();render();
+});
+$("#new-menu").addEventListener("click",()=>{const title=prompt("Name of the new menu");if(!title?.trim())return;const menu={key:"menu-"+nextId++,title:title.trim(),maxDepth:4,items:[]};menus.push(menu);active=menu;selectedId=null;markDirty();render()});
+$("#save").addEventListener("click",()=>{
+ // Demo: only exports a snapshot. Production save must validate user permissions,
+ // complete menu structure, depth, cycles and concurrent edits server-side.
+ const snapshot={key:active.key,title:active.title,maxDepth:active.maxDepth,items:active.items};
+ $("#output").textContent=JSON.stringify(snapshot,null,2);dirty=false;status("Preview saved to JSON below — no server persistence.");
+});
+render();
+</script>
+</body>
+</html>
