@@ -34,6 +34,7 @@
     async function saveAll() {
       if (saving || !dirty()) return;
       saving = true;
+      root.inert = true;
       render();
       status('Saving…');
       try {
@@ -76,6 +77,7 @@
         showError(error.message || 'Unable to save menus.');
       } finally {
         saving = false;
+        root.inert = false;
         synchronize();
         render();
       }
@@ -668,7 +670,6 @@
         const message = document.createElement('p');
         message.textContent = 'Create a menu to begin.';
         header.append(message);
-        nativeFieldHost.hidden = true;
       }
       if (!root.querySelector('[data-mm-dialog]')) {
         const dialog = document.createElement('dialog'); dialog.className = 'dd-mm-dialog';
