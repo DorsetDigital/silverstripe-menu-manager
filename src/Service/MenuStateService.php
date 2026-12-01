@@ -29,6 +29,9 @@ class MenuStateService
                 'title' => (string) $item->Title,
                 'type' => (string) $item->LinkType,
                 'pageId' => (int) $item->PageID,
+                'pageTitle' => $item->PageID && $item->Page()->exists()
+                    ? (string) ($item->Page()->MenuTitle ?: $item->Page()->Title)
+                    : '',
                 'url' => (string) $item->ExternalURL,
                 'openInNew' => (bool) $item->OpenInNew,
                 'children' => [],
