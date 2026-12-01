@@ -306,31 +306,28 @@
       return ul;
     }
     function itemEditor(container) {
+      // CMS form fields already live inside this stable details panel. Never
+      // detach the TreeDropdownField: Silverstripe unmounts its React widget.
       const found = findItem(selectedId);
+      const intro = container.querySelector('[data-mm-item-editor-intro]');
       if (!found) {
-        const p = document.createElement('p');
-        p.textContent = 'Select an item to edit its label and destination.';
-        container.append(p);
+        nativeFieldHost.hidden = true;
+        intro.textContent = 'Select an item to edit its label and destination.';
         return;
       }
-      const item = found.item;
-      const section = document.createElement('section');
-      section.className = 'dd-mm-item-editor';
-      const title = document.createElement('h3');
-      title.textContent = 'Edit menu item';
-      section.append(title);
-      setControls(item);
-      for (const name of ['title', 'type',
-          ...(item.type === 'page' ? ['pageId'] : []),
-          ...(item.type === 'url' ? ['url'] : []),
-          ...(item.type !== 'heading' ? ['newTab'] : [])]) {
-        const holder = fieldHolders[name];
-        if (holder) {
-          holder.hidden = false;
-          section.append(holder);
-        }
+      intro.replaceChildren();
+      const heading = document.createElement('h3');
+      heading.textContent = 'Edit menu item';
+      intro.append(heading);
+      nativeFieldHost.hidden = false;
+      setControls(found.item);
+      const visible = new Set(['title', 'type',
+        ...(found.item.type === 'page' ? ['pageId'] : []),
+        ...(found.item.type === 'url' ? ['url'] : []),
+        ...(found.item.type !== 'heading' ? ['newTab'] : [])]);
+      for (const [name, holder] of Object.entries(fieldHolders)) {
+        if (holder) holder.hidden = !visible.has(name);
       }
-      container.append(section);
     }
     function menuKeyFromTitle(title) {
       return title.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
@@ -447,17 +444,15 @@
     }
     function render() {
       const menu = currentMenu();
-      // Retain Silverstripe's mounted TreeDropdown and native action across rerenders.
-      if (nativeFieldHost) {
-        for (const holder of Object.values(fieldHolders)) {
-          if (holder && holder.parentElement !== nativeFieldHost) nativeFieldHost.append(holder);
-        }
-        nativeFieldHost.hidden = true;
-      }
-      if (saveButton && root.contains(saveButton)) saveButton.remove();
-      root.replaceChildren();
-      const layout = document.createElement('div'); layout.className = 'dd-mm-layout';
-      const sidebar = document.createElement('aside'); sidebar.className = 'dd-mm-sidebar';
+      const sidebar = root.querySelector('.dd-mm-sidebar');
+      const header = root.querySelector('[data-mm-menu-header]');
+      const workspace = root.querySelector('.dd-mm-workspace');
+      const treeArea = root.querySelector('.dd-mm-tree-panel');
+      const details = root.querySelector('.dd-mm-details-panel');
+      if (!sidebar || !header || !workspace || !treeArea || !details) return;
+
+      // Only replace the sidebar and menu-tree content, not the CMS FormFields.
+      sidebar.replaceChildren();
       const sh = document.createElement('h3'); sh.textContent = 'Menus'; sidebar.append(sh);
       for (const entry of working.menus) {
         const tab = document.createElement('button'); tab.type = 'button';
@@ -465,40 +460,45 @@
         tab.textContent = entry.title;
         if (modified(entry)) {
           const badge = document.createElement('span');
-          badge.className = 'badge status-modified dd-mm-modified'; badge.textContent = 'Modified'; tab.append(badge);
+          badge.className = 'badge status-modified dd-mm-modified';
+          badge.textContent = 'Modified'; tab.append(badge);
         }
         tab.addEventListener('click', () => { activeKey = entry.key; selectedId = null; collapsed.clear(); render(); });
         sidebar.append(tab);
       }
       sidebar.append(button('+ Add menu', () => openCreateMenuDialog()));
-      // One Save action for the entire collection; use the original Silverstripe
-      // FormAction so the CMS still owns submission, validation and CSRF.
-      if (saveButton) {
-        saveButton.classList.add('dd-mm-save');
-        sidebar.append(saveButton);
-      }
+
+      // The real FormAction MUST remain inside the CMS .btn-toolbar. The
+      // native entwine AJAX submit handler ignores buttons moved elsewhere.
+      const saveControl = button('Save all', () => {
+        if (dirty() && saveButton) saveButton.click();
+      }, !dirty() || !saveButton);
+      saveControl.className = 'btn btn-primary dd-mm-save';
+      sidebar.append(saveControl);
+
       const status = document.createElement('p');
       status.className = 'dd-mm-status'; status.dataset.mmStatus = '';
       status.setAttribute('role', 'status');
       status.textContent = dirty() ? 'Unsaved changes' : 'All changes saved';
       sidebar.append(status);
 
-      const content = document.createElement('section'); content.className = 'dd-mm-content';
+      header.replaceChildren();
+      treeArea.replaceChildren();
+      workspace.hidden = !menu;
       if (menu) {
-        const header = document.createElement('h3'); header.textContent = menu.title;
+        const heading = document.createElement('h3');
+        heading.textContent = menu.title;
         if (modified(menu)) {
-          const mod = document.createElement('span'); mod.className = 'badge status-modified dd-mm-modified';
-          mod.textContent = 'Modified'; header.append(' ', mod);
+          const badge = document.createElement('span');
+          badge.className = 'badge status-modified dd-mm-modified';
+          badge.textContent = 'Modified'; heading.append(' ', badge);
         }
-        content.append(header);
         const keyInfo = document.createElement('p');
         keyInfo.className = 'dd-mm-key';
-        const keyLabel = document.createElement('span');
-        keyLabel.textContent = 'Menu key: ';
-        const keyValue = document.createElement('code');
-        keyValue.textContent = menu.key;
+        const keyLabel = document.createElement('span'); keyLabel.textContent = 'Menu key: ';
+        const keyValue = document.createElement('code'); keyValue.textContent = menu.key;
         keyInfo.append(keyLabel, keyValue);
-        content.append(keyInfo);
+        header.append(heading, keyInfo);
         const tools = document.createElement('div'); tools.className = 'dd-mm-toolbox';
         tools.append(button('+ Add link', () => {
           const item = newItem(); menu.items.push(item); selectedId = item.id; markChanged();
@@ -515,31 +515,25 @@
           working.menus.splice(working.menus.indexOf(menu), 1);
           activeKey = working.menus[0]?.key || null; selectedId = null; markChanged();
         }));
-        const editorLayout = document.createElement('div');
-        editorLayout.className = 'dd-mm-workspace';
-        const treeArea = document.createElement('div');
-        treeArea.className = 'dd-mm-tree-panel';
         treeArea.append(tools, renderTree(menu.items, null, 1));
-        const details = document.createElement('div');
-        details.className = 'dd-mm-details-panel';
         itemEditor(details);
-        editorLayout.append(treeArea, details);
-        content.append(editorLayout);
       } else {
-        content.textContent = 'Create a menu to begin.';
+        const message = document.createElement('p');
+        message.textContent = 'Create a menu to begin.';
+        header.append(message);
+        nativeFieldHost.hidden = true;
       }
-      layout.append(sidebar, content);
-      root.append(layout);
-
-      const dialog = document.createElement('dialog'); dialog.className = 'dd-mm-dialog';
-      dialog.dataset.mmDialog = '';
-      const heading = document.createElement('h3'); heading.textContent = 'Move item';
-      const description = document.createElement('p'); description.dataset.mmMoveDescription = '';
-      const picker = document.createElement('select'); picker.setAttribute('aria-label', 'New parent');
-      const actions = document.createElement('div'); actions.className = 'dd-mm-dialog-actions';
-      actions.append(button('Cancel', () => dialog.close()), button('Move item', commitMove));
-      dialog.append(heading, description, picker, actions); root.append(dialog);
-      root.append(buildCreateMenuDialog());
+      if (!root.querySelector('[data-mm-dialog]')) {
+        const dialog = document.createElement('dialog'); dialog.className = 'dd-mm-dialog';
+        dialog.dataset.mmDialog = '';
+        const heading = document.createElement('h3'); heading.textContent = 'Move item';
+        const description = document.createElement('p'); description.dataset.mmMoveDescription = '';
+        const picker = document.createElement('select'); picker.setAttribute('aria-label', 'New parent');
+        const actions = document.createElement('div'); actions.className = 'dd-mm-dialog-actions';
+        actions.append(button('Cancel', () => dialog.close()), button('Move item', commitMove));
+        dialog.append(heading, description, picker, actions); root.append(dialog);
+        root.append(buildCreateMenuDialog());
+      }
       if (saveButton) saveButton.disabled = !dirty();
     }
 
