@@ -355,8 +355,15 @@
       }
       const item = found.item;
       if (item.type === 'page') {
-        pageSyncAttempt = 0;
-        syncNativePageValue();
+        if (!tree) {
+          const warning = document.createElement('p');
+          warning.className = 'alert alert-danger';
+          warning.textContent = 'The Silverstripe page selector could not be loaded.';
+          container.append(warning);
+        } else {
+          pageSyncAttempt = 0;
+          syncNativePageValue();
+        }
       }
       const title = document.createElement('h3');
       title.textContent = 'Edit menu item';
