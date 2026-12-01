@@ -8,7 +8,7 @@ use DorsetDigital\MenuManager\Model\Menu;
 use DorsetDigital\MenuManager\Model\MenuItem;
 use DorsetDigital\MenuManager\View\NavigationItem;
 use SilverStripe\CMS\Model\SiteTree;
-use SilverStripe\ORM\ArrayList;
+use SilverStripe\Model\List\ArrayList;
 use SilverStripe\Versioned\Versioned;
 
 /**
