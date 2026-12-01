@@ -2,9 +2,9 @@
 .dd-menu-manager *{box-sizing:border-box}
 .dd-menu-manager button,.dd-menu-manager input,.dd-menu-manager select{font:inherit}
 .dd-menu-manager button:focus-visible,.dd-menu-manager input:focus-visible,.dd-menu-manager select:focus-visible{outline:3px solid #087cad;outline-offset:2px}
-.dd-mm-layout{display:grid;grid-template-columns:minmax(180px,240px) minmax(0,1fr);border:1px solid var(--dd-border);background:#fff;min-height:360px}
+.dd-mm-layout{display:grid;grid-template-columns:minmax(180px,240px) minmax(0,1fr);border:1px solid var(--dd-border);background:#fff;min-height:calc(100vh - 180px);min-height:calc(100dvh - 180px);align-items:stretch}
 .dd-mm-sidebar{padding:1.25rem;background:#f6f8fa;border-right:1px solid var(--dd-border);display:flex;flex-direction:column;align-items:stretch;gap:.75rem}
-.dd-mm-content{padding:1.5rem;min-width:0}
+.dd-mm-content{padding:1.5rem;min-width:0;display:flex;flex-direction:column}
 .dd-mm-sidebar h3,.dd-mm-content h3{font-size:1.1rem;margin:0 0 1rem}
 .dd-mm-tab{display:flex;justify-content:space-between;align-items:center;width:100%;border:0;border-radius:4px;background:transparent;padding:.7rem .85rem;text-align:left;cursor:pointer;min-height:2.65rem;margin:.1rem 0}
 .dd-mm-tab[aria-current=true]{background:#dfeefa;font-weight:600}
@@ -41,9 +41,9 @@
 .dd-mm-sidebar .dd-mm-save{align-self:stretch;margin-top:1rem}
 .dd-mm-key{margin:0 0 1.5rem;color:var(--dd-muted)}
 .dd-mm-key code{color:inherit}
-.dd-mm-workspace{display:grid;grid-template-columns:minmax(240px,1.1fr) minmax(260px,1fr);gap:1.5rem;align-items:start}
+.dd-mm-workspace{display:grid;grid-template-columns:minmax(240px,1.1fr) minmax(260px,1fr);gap:1.5rem;align-items:stretch;flex:1;min-height:0}
 .dd-mm-tree-panel{min-width:0}
-.dd-mm-details-panel{min-width:0;border-left:1px solid var(--dd-border);padding-left:1.5rem;min-height:250px}
+.dd-mm-details-panel{min-width:0;border-left:1px solid var(--dd-border);padding-left:1.5rem;min-height:100%}
 .dd-mm-item-editor label{display:block;margin:.9rem 0 .35rem}
 .dd-mm-item-editor .dd-mm-checkbox{display:flex;align-items:center;gap:.55rem;font-weight:400;margin:1.25rem 0 .25rem;cursor:pointer}
 .dd-mm-item-editor .dd-mm-checkbox input{width:auto;min-width:1rem;height:1rem;margin:0;flex:none}
@@ -51,7 +51,7 @@
 .dd-mm-sidebar .dd-mm-tab+.dd-mm-tab{margin-top:.25rem}
 .dd-mm-sidebar .dd-mm-button{align-self:flex-start}
 .dd-mm-content>.dd-mm-key+h3{margin-top:1rem}
-@media(max-width:1050px){.dd-mm-workspace{grid-template-columns:1fr}.dd-mm-details-panel{border-left:0;border-top:1px solid var(--dd-border);padding:1.25rem 0 0;min-height:0}}
+@media(max-width:1050px){.dd-mm-workspace{grid-template-columns:1fr;flex:0 0 auto}.dd-mm-details-panel{border-left:0;border-top:1px solid var(--dd-border);padding:1.25rem 0 0;min-height:0}}
 @media(max-width:800px){.dd-mm-layout{grid-template-columns:1fr}.dd-mm-sidebar{border-right:0;border-bottom:1px solid var(--dd-border)}}
 
 
