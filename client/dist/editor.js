@@ -25,7 +25,6 @@
     let nextTemporaryId = -1;
     const collapsed = new Set();
     let draggedItem = null;
-    let dragGhost = null;
 
     function collapseMenu(menu) {
       collapsed.clear();
@@ -39,8 +38,6 @@
         .forEach(element => element.classList.remove(
           'dd-mm-drop-before', 'dd-mm-drop-after', 'dd-mm-dragging'
         ));
-      dragGhost?.remove();
-      dragGhost = null;
       draggedItem = null;
     }
     // Dropping outside the list or pressing Escape clears visual state.
@@ -449,13 +446,9 @@
           draggedItem = { id: item.id, parent: parentId === null ? 'root' : parentId };
           event.dataTransfer.setData('text/plain', JSON.stringify(draggedItem));
           event.dataTransfer.effectAllowed = 'move';
-          // The native preview of a tiny span is nearly invisible. Supply a
-          // labelled row-sized preview, without moving the actual list item.
-          dragGhost = document.createElement('div');
-          dragGhost.className = 'dd-mm-drag-ghost';
-          dragGhost.textContent = '⠿  ' + itemDisplayTitle(item);
-          document.body.append(dragGhost);
-          event.dataTransfer.setDragImage(dragGhost, 24, 20);
+          // Dragging the handle normally previews only the tiny glyph. Use
+          // the whole visible row as the browser's native drag ghost instead.
+          event.dataTransfer.setDragImage(row, 24, row.offsetHeight / 2);
           row.classList.add('dd-mm-dragging');
         });
         row.append(drag);
