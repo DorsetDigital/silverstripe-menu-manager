@@ -8,12 +8,17 @@
 .dd-mm-sidebar h3,.dd-mm-content h3{font-size:1.1rem;margin:0 0 1rem}
 .dd-mm-tab{display:flex;justify-content:space-between;align-items:center;width:100%;border:0;border-radius:4px;background:transparent;padding:.7rem .85rem;text-align:left;cursor:pointer;min-height:2.65rem;margin:.1rem 0}
 .dd-mm-tab[aria-current=true]{background:#dfeefa;font-weight:600}
+.dd-mm-menu-row{display:flex;align-items:center;min-width:0;gap:.2rem}
+.dd-mm-menu-row .dd-mm-tab{flex:1;min-width:0;width:auto}
+.dd-mm-menu-actions{flex:none}
+.dd-mm-menu-actions summary{border-radius:4px;font-size:1.15rem;line-height:1.3}
+.dd-mm-menu-actions .dd-mm-action-list{min-width:145px}
+
 .dd-mm-modified{font-size:.7rem;font-weight:700;letter-spacing:.035em;text-transform:uppercase;background:#f9ae42;color:#382500;padding:.2rem .4rem;border-radius:.2rem;margin-left:.4rem;white-space:nowrap}
 .dd-mm-row{display:flex;align-items:center;gap:.4rem;border:1px solid var(--dd-border);border-radius:4px;margin:.25rem 0;padding:.35rem;background:#fff}
 .dd-mm-row[aria-selected=true]{border-color:#166b9f;box-shadow:0 0 0 1px #166b9f}
 .dd-mm-row button{cursor:pointer}
 .dd-mm-row-label{flex:1;text-align:left;border:0;background:transparent;min-width:0;padding:.2rem}
-.dd-mm-row-label small{display:block;color:var(--dd-muted);font-weight:400}
 .dd-mm-drag{cursor:grab;padding:.2rem;color:var(--dd-muted)}
 .dd-mm-branch{list-style:none;padding:0;margin:0 0 0 1.6rem;border-left:1px solid #dde5ec}
 .dd-mm-root{list-style:none;padding:0;margin:0}
