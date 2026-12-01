@@ -359,10 +359,10 @@
       eachItem(item.children, child => result.add(child.id));
       return result;
     }
-    function button(label, action, disabled = false) {
+    function button(label, action, disabled = false, variant = 'outline-secondary') {
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = 'btn btn-outline-secondary dd-mm-button';
+      b.className = 'btn btn-' + variant + ' dd-mm-button';
       b.textContent = label;
       b.disabled = disabled;
       b.addEventListener('click', action);
@@ -757,8 +757,8 @@
         menuRow.append(menuActions);
         sidebar.append(menuRow);
       }
-      const addMenu = button('+ Add menu', () => openCreateMenuDialog());
-      addMenu.classList.add('dd-mm-add-menu', 'dd-mm-button-primary');
+      const addMenu = button('+ Add menu', () => openCreateMenuDialog(), false, 'success');
+      addMenu.classList.add('dd-mm-add-menu');
       sidebar.append(addMenu);
 
       const status = document.createElement('p');
@@ -802,14 +802,14 @@
         const tools = document.createElement('div'); tools.className = 'dd-mm-toolbox';
         tools.append(button('+ Add link', () => {
           const item = newItem(); menu.items.push(item); selectedId = item.id; markChanged(true);
-        }));
+        }, false, 'outline-success'));
         tools.append(button('+ Add child', () => {
           const found = findItem(selectedId);
           if (!found) return;
           if (found.level >= menu.maxDepth) return alert('Maximum depth reached.');
           const item = newItem(); found.item.children.push(item);
           collapsed.delete(found.item.id); selectedId = item.id; markChanged(true);
-        }, selectedId === null));
+        }, selectedId === null, 'outline-success'));
         treeArea.append(tools, renderTree(menu.items, null, 1));
         itemEditor(details);
       } else {
