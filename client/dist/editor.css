@@ -8,7 +8,7 @@
 .dd-mm-sidebar h3,.dd-mm-content h3{font-size:1.1rem;margin:0 0 1rem}
 .dd-mm-tab{display:flex;justify-content:space-between;align-items:center;width:100%;border:0;border-radius:4px;background:transparent;padding:.7rem .85rem;text-align:left;cursor:pointer;min-height:2.65rem;margin:.1rem 0}
 .dd-mm-tab[aria-current=true]{background:#dfeefa;font-weight:600}
-.dd-mm-modified{font-size:.72rem;color:#855a1e;padding-left:.25rem}
+.dd-mm-modified{font-size:.7rem;font-weight:700;letter-spacing:.035em;text-transform:uppercase;background:#f9ae42;color:#382500;padding:.2rem .4rem;border-radius:.2rem;margin-left:.4rem;white-space:nowrap}
 .dd-mm-row{display:flex;align-items:center;gap:.4rem;border:1px solid var(--dd-border);border-radius:4px;margin:.25rem 0;padding:.35rem;background:#fff}
 .dd-mm-row[aria-selected=true]{border-color:#166b9f;box-shadow:0 0 0 1px #166b9f}
 .dd-mm-row button{cursor:pointer}
