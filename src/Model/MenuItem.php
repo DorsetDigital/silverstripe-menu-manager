@@ -6,6 +6,7 @@ namespace DorsetDigital\MenuManager\Model;
 
 use SilverStripe\CMS\Model\SiteTree;
 use SilverStripe\ORM\DataObject;
+use SilverStripe\Core\Validation\ValidationResult;
 
 class MenuItem extends DataObject
 {
@@ -67,7 +68,7 @@ class MenuItem extends DataObject
         return $this->OpenInNew ? '_blank' : null;
     }
 
-    public function validate()
+    public function validate(): ValidationResult
     {
         $result = parent::validate();
         if ($this->LinkType === 'url') {
