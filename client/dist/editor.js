@@ -19,11 +19,36 @@
     initialised.add(root);
 
     let working = deepCopy(original);
-    let activeKey = working.menus[0]?.key || null;
+    let activeKey = null;
     let selectedId = null;
     let movingId = null;
     let nextTemporaryId = -1;
     const collapsed = new Set();
+    let draggedItem = null;
+    let dragGhost = null;
+
+    function collapseMenu(menu) {
+      collapsed.clear();
+      if (menu) eachItem(menu.items, item => {
+        if (item.children.length) collapsed.add(item.id);
+      });
+    }
+
+    function clearDragFeedback() {
+      root.querySelectorAll('.dd-mm-drop-before, .dd-mm-drop-after, .dd-mm-dragging')
+        .forEach(element => element.classList.remove(
+          'dd-mm-drop-before', 'dd-mm-drop-after', 'dd-mm-dragging'
+        ));
+      dragGhost?.remove();
+      dragGhost = null;
+      draggedItem = null;
+    }
+    // Dropping outside the list or pressing Escape clears visual state.
+    root.addEventListener('dragend', clearDragFeedback);
+    root.addEventListener('drop', event => {
+      if (!event.target.closest('.dd-mm-row')) clearDragFeedback();
+    });
+
 
     let saving = false;
     let changeVersion = 0;
@@ -372,7 +397,7 @@
       picker.add(new Option('Top level', 'root'));
       eachItem(menu.items, (item, depth) => {
         if (!excluded.has(item.id) && depth + branchDepth(found.item) <= menu.maxDepth) {
-          picker.add(new Option('  '.repeat(depth) + itemDisplayTitle(item), String(item.id)));
+          picker.add(new Option('\u00a0\u00a0\u00a0\u00a0'.repeat(depth) + (depth ? '↳ ' : '') + itemDisplayTitle(item), String(item.id)));
         }
       });
       picker.value = found.parent ? String(found.parent.id) : 'root';
@@ -677,7 +702,7 @@
         const tab = document.createElement('button'); tab.type = 'button';
         tab.className = 'dd-mm-tab'; tab.setAttribute('aria-current', String(activeKey === entry.key));
         tab.textContent = entry.title;
-        tab.addEventListener('click', () => { activeKey = entry.key; selectedId = null; collapsed.clear(); render(); });
+        tab.addEventListener('click', () => { activeKey = entry.key; selectedId = null; collapseMenu(entry); render(); });
         const menuRow = document.createElement('div');
         menuRow.className = 'dd-mm-menu-row';
         menuRow.append(tab);
@@ -697,7 +722,7 @@
           if (!confirm('Delete menu "' + entry.title + '" and all its items? This cannot be undone.')) return;
           working.menus.splice(working.menus.indexOf(entry), 1);
           if (activeKey === entry.key) {
-            activeKey = working.menus[0]?.key || null;
+            activeKey = null;
             selectedId = null;
             collapsed.clear();
           }
