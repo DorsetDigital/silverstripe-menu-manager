@@ -339,9 +339,7 @@
         const label = document.createElement('button');
         label.type = 'button';
         label.className = 'dd-mm-row-label';
-        label.innerHTML = escapeHTML(item.title || item.linkTitle || (item.type === 'link' ? 'New link' : 'Untitled')) + '<small>' +
-          escapeHTML(item.type === 'heading' ? 'Header only' :
-            item.linkTargetId ? 'Link target #' + item.linkTargetId : 'No link target') + '</small>';
+        label.textContent = item.title || item.linkTitle || (item.type === 'link' ? 'New link' : 'Untitled');
         label.addEventListener('click', () => { selectedId = item.id; render(); });
         row.append(label);
 
@@ -581,7 +579,35 @@
           badge.textContent = 'Modified'; tab.append(badge);
         }
         tab.addEventListener('click', () => { activeKey = entry.key; selectedId = null; collapsed.clear(); render(); });
-        sidebar.append(tab);
+        const menuRow = document.createElement('div');
+        menuRow.className = 'dd-mm-menu-row';
+        menuRow.append(tab);
+        const menuActions = document.createElement('details');
+        menuActions.className = 'dd-mm-actions dd-mm-menu-actions';
+        const menuSummary = document.createElement('summary');
+        menuSummary.textContent = '⋯';
+        menuSummary.setAttribute('aria-label', 'Actions for menu ' + entry.title);
+        menuActions.append(menuSummary);
+        const menuList = document.createElement('div');
+        menuList.className = 'dd-mm-action-list';
+        const deleteMenu = document.createElement('button');
+        deleteMenu.type = 'button';
+        deleteMenu.textContent = 'Delete menu…';
+        deleteMenu.addEventListener('click', () => {
+          menuActions.open = false;
+          if (!confirm('Delete menu "' + entry.title + '" and all its items? This cannot be undone.')) return;
+          working.menus.splice(working.menus.indexOf(entry), 1);
+          if (activeKey === entry.key) {
+            activeKey = working.menus[0]?.key || null;
+            selectedId = null;
+            collapsed.clear();
+          }
+          markChanged();
+        });
+        menuList.append(deleteMenu);
+        menuActions.append(menuList);
+        menuRow.append(menuActions);
+        sidebar.append(menuRow);
       }
       sidebar.append(button('+ Add menu', () => openCreateMenuDialog()));
 
@@ -631,11 +657,6 @@
           const item = newItem(); found.item.children.push(item);
           collapsed.delete(found.item.id); selectedId = item.id; markChanged();
         }, selectedId === null));
-        tools.append(button('Delete menu…', () => {
-          if (!confirm('Delete "' + menu.title + '" and all its items?')) return;
-          working.menus.splice(working.menus.indexOf(menu), 1);
-          activeKey = working.menus[0]?.key || null; selectedId = null; markChanged();
-        }));
         treeArea.append(tools, renderTree(menu.items, null, 1));
         itemEditor(details);
       } else {
