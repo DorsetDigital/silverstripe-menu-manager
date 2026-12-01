@@ -20,7 +20,7 @@
 .dd-mm-menu-actions .dd-mm-action-list{min-width:145px}
 
 .dd-mm-modified{font-size:.7rem;font-weight:700;letter-spacing:.035em;text-transform:uppercase;background:#f9ae42;color:#382500;padding:.2rem .4rem;border-radius:.2rem;margin-left:.4rem;white-space:nowrap}
-.dd-mm-row{display:flex;align-items:center;gap:.4rem;border:1px solid var(--dd-border);border-radius:4px;margin:.25rem 0;padding:.6rem .55rem;background:#fff}
+.dd-mm-row{display:flex;align-items:center;gap:.4rem;border:1px solid var(--dd-border);border-radius:4px;margin:.45rem 0;padding:.6rem .55rem;background:#fff}
 .dd-mm-row[aria-selected=true]{border-color:#166b9f;box-shadow:0 0 0 1px #166b9f}
 .dd-mm-row button{cursor:pointer}
 .dd-mm-row-label{flex:1;text-align:left;border:0;background:transparent;min-width:0;padding:.2rem}
