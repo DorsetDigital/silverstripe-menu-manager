@@ -1,116 +1,116 @@
 # Silverstripe Menu Manager
 
-A reusable, CMS 6-only hierarchical menu manager for Silverstripe.
+A flexible, hierarchical menu manager for **Silverstripe CMS 6**. Create and manage navigation menus independently of the page tree, with native CMS editing controls and automatic saving.
 
-> **Development status:** Pre-release. The module is undergoing integration testing against Silverstripe 6. The menu editor has been refactored to isolate its JavaScript controls from Silverstripe's React form widgets; do not treat it as production-ready until the DDEV smoke tests pass.
+## Features
 
-## Native LinkField editor
+- **Multiple menus** — create menus for your main navigation, footer, quick links, or other site areas.
+- **Nested menu items** — organise links into a hierarchy, reorder them by dragging, or move items to another parent.
+- **Native LinkField integration** — link to pages, external URLs, email addresses, files, telephone numbers and other link types available in your project.
+- **Headings** — add non-clickable labels to group navigation items.
+- **Automatic saving** — changes are saved as you work, without a separate publish or save button.
+- **Template and PHP APIs** — render menus in Silverstripe templates or expose them to a headless frontend.
 
-The menu editor at `/admin/menu-manager` provides **Header only** and **Link**
-items. A Link uses Silverstripe's `silverstripe/linkfield` module; its
-`LinkTarget` relation allows the site's installed link types (internal page,
-external URL, email, file, phone, and optional custom types).
+## Requirements
 
-Menu items are persisted automatically as soon as they are added. A newly
-created Link therefore gets a real owner ID and the native LinkField appears
-without requiring a manual Save all. LinkField's modal writes its link record;
-the editor publishes the owned link automatically via `$owns = ['LinkTarget']`
-and `publishRecursive()`.
+- PHP 8.3 or later
+- Silverstripe Framework 6.1+
+- Silverstripe CMS 6
+- `silverstripe/linkfield` 5 (installed as a Composer dependency)
 
-The menu hierarchy, labels, and ordering are saved automatically after a
-short debounce. Requests are serialised, temporary IDs are mapped to persisted
-IDs, and optimistic revision checks still prevent silent overwrite. LinkField
-owns its relation ID; hierarchy writes never overwrite it from stale JSON.
+## Installation
 
-No separate ModelAdmin prototype is installed, and there is no migration
-from the old development-only page/URL menu item fields. Run a development
-schema build after updating the module:
+Install with Composer:
 
 ```bash
-ddev composer update dorsetdigital/silverstripe-menu-manager
-ddev sake dev/build flush=1
+composer require dorsetdigital/silverstripe-menu-manager
 ```
 
-**Browser acceptance checks:**
-1. Add a menu and a Link. Verify it saves automatically and LinkField appears without clicking Save all.
-2. Add a header, edit its label, and confirm it persists after reload.
-3. Add an internal page or external link in the native modal. Confirm published navigation updates without a separate save.
-4. Rapidly add and reorder nested items; verify no duplicates, lost edits or broken selected item.
-5. Delete a menu via its sidebar dot menu, confirm, and verify it disappears after reload.
-6. Simulate a failed request and verify the visible error and Retry save control.
+Run a database schema build:
 
-## Goals
+```bash
+vendor/bin/sake dev/build flush=1
+```
 
-- Multiple named menus with stable keys (`main`, `footer`, `legal`).
-- Native LinkField destinations (pages, external URLs, files, email, telephone) and header-only items.
-- Hierarchical ordering with a configurable maximum depth.
-- Automatic persistence of hierarchy and links, with immediate publication (no menu draft states).
-- Consistent Silverstripe admin appearance, unobtrusive saving status and explicit retry on failure.
-- Frontend-independent PHP and SSViewer read APIs.
+Until a tagged beta is available, you can install the current development branch explicitly with:
 
-## Menu keys
+```bash
+composer require 'dorsetdigital/silverstripe-menu-manager:dev-main'
+```
 
-Each menu has an editor-facing title and a unique, stable **menu key**. The key appears read-only at the top of the menu editor and is used by templates and other consumers. Keys begin with a lowercase letter and can contain lowercase letters, digits, hyphens and underscores. New menus suggest a key based on the title; editors can change it during creation. Renaming the menu title does not change its key.
+## Managing menus
 
-## Intended template API
+Log in as a CMS administrator and open **Menus** at `/admin/menu-manager`.
+
+1. Select **Add menu**, enter a name, and optionally set its unique menu key (for example, `main` or `footer`).
+2. Open the menu and use **Add link** to create items. Choose the destination with Silverstripe's LinkField.
+3. Select an item to add a child, change its type to **Header only**, or manage its link.
+4. Drag items to reorder them within a level. Use **Move to…** to move an item and its children under a different parent.
+
+Changes save automatically. The editor shows the save status and provides a retry option if a save fails.
+
+### Menu keys
+
+Each menu has a stable key that identifies it in your templates or application code. The key is chosen when the menu is created and stays the same if you later rename the menu.
+
+## Using menus in templates
+
+Use the `$Navigation` template global with the menu key:
 
 ```ss
-<% loop $Navigation('footer') %>
-  <% if $Link %><a href="$Link">$Title</a><% else %><span>$Title</span><% end_if %>
-  <% if $HasChildren %>
-    <ul>
-      <% loop $Children %><li>$Title</li><% end_loop %>
-    </ul>
-  <% end_if %>
-<% end_loop %>
+<nav aria-label="Footer navigation">
+  <ul>
+    <% loop $Navigation('footer') %>
+      <li>
+        <% if $Link %>
+          <a href="$Link"<% if $OpenInNew %> target="_blank" rel="noopener noreferrer"<% end_if %>>$Title.XML</a>
+        <% else %>
+          <span>$Title.XML</span>
+        <% end_if %>
+        <% if $HasChildren %>
+          <ul>
+            <% loop $Children %>
+              <li>
+                <% if $Link %>
+                  <a href="$Link"<% if $OpenInNew %> target="_blank" rel="noopener noreferrer"<% end_if %>>$Title.XML</a>
+                <% else %>
+                  <span>$Title.XML</span>
+                <% end_if %>
+              </li>
+            <% end_loop %>
+          </ul>
+        <% end_if %>
+      </li>
+    <% end_loop %>
+  </ul>
+</nav>
 ```
 
-The global calls `NavigationGlobalProvider::navigation()`, which delegates to `NavigationService::getItems()`.
+The example renders two levels. For deeper menus, use a recursive partial.
 
-## PHP / headless API
+Each navigation item exposes `Title`, `Link`, `IsHeading`, `OpenInNew`, `Target`, `Children` and `HasChildren`.
+
+## Using menus in PHP or a headless frontend
+
+The `NavigationService` provides a read-only API:
 
 ```php
-$service = SilverStripe\Core\Injector\Injector::inst()
-    ->get(DorsetDigital\MenuManager\Service\NavigationService::class);
+use DorsetDigital\MenuManager\Service\NavigationService;
+use SilverStripe\Core\Injector\Injector;
 
-$items = $service->getItems('footer'); // ArrayList of viewable nodes
-$tree = $service->toArray('footer');  // nested JSON-ready arrays for Astro
+$navigation = Injector::inst()->get(NavigationService::class);
+
+// Silverstripe-friendly items, with nested Children lists
+$items = $navigation->getItems('main');
+
+// Nested arrays suitable for JSON responses or static-site builds
+$tree = $navigation->toArray('main');
 ```
 
-No module-owned public HTTP endpoint is created; projects can expose only the menus they need.
+The array representation includes `id`, `title`, `link`, `isHeading`, `openInNew` and `children`. The module does not expose a public API endpoint by default; projects can provide their own endpoint or use the service during a build.
 
-## Local development installation
+Menus take effect as soon as they are saved in the CMS. Static frontends need to be rebuilt or refreshed separately to reflect changes.
 
-The package is published on Packagist. During integration testing use the latest main branch:
+## Licence
 
-```bash
-ddev composer require dorsetdigital/silverstripe-menu-manager:dev-main
-ddev sake dev/build flush=1
-```
-
-Open `/admin/menu-manager` as an administrator.
-
-## Editor architecture
-
-Silverstripe handles the CMS shell, authentication, security tokens,
-DataObjects, transactional persistence and native LinkField. Only hierarchy
-controls and the local editing state use custom JavaScript.
-
-- New records are created by an immediate auto-save; their real IDs are returned
-  and applied to the selection and hierarchy without clearing unsent edits.
-- Subsequent changes auto-save after a brief debounce. The client serialises
-  requests and a stale revision returns a conflict instead of overwriting
-  someone else's edits.
-- Save failures retain pending changes, show an error and provide a Retry save
-  action. There is no Save all toolbar or MODIFIED badge.
-- LinkField saves a link through its own modal; the menu editor separately
-  publishes the owned LinkTarget. Menu items are unversioned and updates take
-  effect without an explicit publication action.
-- A static frontend must still rebuild to incorporate navigation changes.
-
-## DDEV smoke test before releasing
-
-Create a clean menu, add a Link and confirm it becomes editable as soon
-as the item is persisted. Exercise internal and external LinkField types,
-header labels, rapid item creation, nested moves, deletion and reloads.
-Simulate a failed POST in browser DevTools to ensure the retry path works.
+BSD 3-Clause.
