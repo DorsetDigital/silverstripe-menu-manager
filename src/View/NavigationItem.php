@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace DorsetDigital\MenuManager\View;
 
-use SilverStripe\ORM\ArrayList;
-use SilverStripe\View\ViewableData;
+use SilverStripe\Model\List\ArrayList;
+use SilverStripe\Model\ModelData;
 
 /**
  * An immutable, SSViewer-compatible menu tree node.
  */
-class NavigationItem extends ViewableData
+class NavigationItem extends ModelData
 {
     public function __construct(
         private readonly int $id,
