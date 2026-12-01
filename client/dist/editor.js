@@ -40,6 +40,13 @@
         : form.querySelector('[name="' + name + '"]')]));
     const fieldHolders = Object.fromEntries(Object.entries(controls).map(([key, input]) =>
       [key, input?.closest('.field') || input?.closest('.form-group') || input?.parentElement || null]));
+    // Only MenuState is authoritative for CMS change tracking. These reusable
+    // native fields display the selected item and must not independently dirty
+    // the CMS form merely when switching selection.
+    for (const holder of Object.values(fieldHolders)) {
+      holder?.querySelectorAll('input, select, textarea').forEach(input =>
+        input.classList.add('no-change-track'));
+    }
     let syncingControls = false;
     function setControls(item) {
       syncingControls = true;
@@ -434,7 +441,7 @@
         tab.textContent = entry.title;
         if (modified(entry)) {
           const badge = document.createElement('span');
-          badge.className = 'dd-mm-modified'; badge.textContent = 'Modified'; tab.append(badge);
+          badge.className = 'badge status-modified dd-mm-modified'; badge.textContent = 'Modified'; tab.append(badge);
         }
         tab.addEventListener('click', () => { activeKey = entry.key; selectedId = null; collapsed.clear(); render(); });
         sidebar.append(tab);
@@ -456,7 +463,7 @@
       if (menu) {
         const header = document.createElement('h3'); header.textContent = menu.title;
         if (modified(menu)) {
-          const mod = document.createElement('span'); mod.className = 'dd-mm-modified';
+          const mod = document.createElement('span'); mod.className = 'badge status-modified dd-mm-modified';
           mod.textContent = 'Modified'; header.append(' ', mod);
         }
         content.append(header);
