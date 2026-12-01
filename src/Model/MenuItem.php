@@ -27,6 +27,8 @@ class MenuItem extends DataObject
 
     private static array $owns = ['LinkTarget'];
 
+    private static array $cascade_deletes = ['LinkTarget'];
+
     private static array $has_many = [
         'Children' => self::class . '.Parent',
     ];
