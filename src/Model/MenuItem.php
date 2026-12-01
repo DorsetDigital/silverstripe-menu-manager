@@ -90,7 +90,7 @@ class MenuItem extends DataObject
     {
         $result = parent::validate();
         if (!in_array($this->LinkType, ['heading', 'link'], true)) {
-            $result->addError('Invalid menu item type.');
+            $result->addError(_t('DDMenuManager.MODEL_INVALID_ITEM_TYPE', 'Invalid menu item type.'));
         }
         // An unlinked Link item may be saved first, providing the real owner ID
         // required by LinkField's modal. Navigation will omit it until configured.
