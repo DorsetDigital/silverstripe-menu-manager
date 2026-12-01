@@ -4,8 +4,8 @@
   "type": "silverstripe-vendormodule",
   "license": "BSD-3-Clause",
   "require": {
-    "php": "^8.2",
-    "silverstripe/framework": "^6.0",
+    "php": "^8.3",
+    "silverstripe/framework": "^6.1",
     "silverstripe/admin": "^3.0",
     "silverstripe/cms": "^6.0",
     "silverstripe/linkfield": "^5.0"
