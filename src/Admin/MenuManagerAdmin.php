@@ -44,7 +44,9 @@ class MenuManagerAdmin extends LeftAndMain
             HiddenField::create('MenuState', '', json_encode($state, JSON_THROW_ON_ERROR)),
             LiteralField::create('MenuManagerRoot',
                 '<div class="dd-menu-manager" data-menu-manager data-link-target-url="'
-                . htmlspecialchars($this->Link('linkTargetField'), ENT_QUOTES, 'UTF-8') . '">'
+                . htmlspecialchars($this->Link('linkTargetField'), ENT_QUOTES, 'UTF-8') . '"'
+                . ' data-menu-save-url="' . htmlspecialchars($this->Link('saveMenuState'), ENT_QUOTES, 'UTF-8') . '"'
+                . ' data-publish-link-url="' . htmlspecialchars($this->Link('publishLinkTarget'), ENT_QUOTES, 'UTF-8') . '">'
                 . '<div class="dd-mm-layout">'
                 . '<aside class="dd-mm-sidebar"></aside>'
                 . '<section class="dd-mm-content">'
