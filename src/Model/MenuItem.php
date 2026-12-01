@@ -28,9 +28,12 @@ class MenuItem extends DataObject
         'Menu' => Menu::class,
         'Parent' => self::class,
         'Page' => SiteTree::class,
-        // Proof of the native LinkField owner form; old link fields remain
-        // temporarily so the existing editor continues working on main.
-        'Link' => Link::class,
+        // Separate from getLink(), which is the menu item's public URL.
+        'LinkTarget' => Link::class,
+    ];
+
+    private static array $owns = [
+        'LinkTarget',
     ];
 
     private static array $has_many = [
@@ -46,10 +49,10 @@ class MenuItem extends DataObject
     public function getCMSFields(): FieldList
     {
         $fields = parent::getCMSFields();
-        $fields->removeByName(['Link', 'LinkID', 'MenuID', 'ParentID', 'PageID',
-            'ExternalURL', 'OpenInNew', 'Sort', 'Children']);
+        $fields->removeByName(['LinkTarget', 'LinkTargetID', 'LinkType',
+            'MenuID', 'ParentID', 'PageID', 'ExternalURL', 'OpenInNew', 'Sort', 'Children']);
 
-        $fields->addFieldToTab('Root.Main', LinkField::create('Link', 'Link destination'));
+        $fields->addFieldToTab('Root.Main', LinkField::create('LinkTarget', 'Link target'));
         return $fields;
     }
 

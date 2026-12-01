@@ -20,10 +20,13 @@ class MenuItemLinkFieldTest extends SapphireTest
         $item = MenuItem::create(['Title' => 'Test menu link']);
         $item->write();
 
-        $this->assertSame(Link::class, $item->hasOne()['Link']);
+        $this->assertSame(Link::class, $item->hasOne()['LinkTarget']);
 
         $fields = $item->getCMSFields();
-        $field = $fields->dataFieldByName('Link');
+        $field = $fields->dataFieldByName('LinkTarget');
         $this->assertInstanceOf(LinkField::class, $field);
+        $this->assertNull($fields->dataFieldByName('LinkType'));
+        $this->assertSame(['LinkTarget'], $item->config()->get('owns'));
+        $this->assertSame(0, (int) $item->LinkTargetID);
     }
 }
