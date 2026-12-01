@@ -4,47 +4,43 @@ A reusable, CMS 6-only hierarchical menu manager for Silverstripe.
 
 > **Development status:** Pre-release. The module is undergoing integration testing against Silverstripe 6. The menu editor has been refactored to isolate its JavaScript controls from Silverstripe's React form widgets; do not treat it as production-ready until the DDEV smoke tests pass.
 
-## Native LinkField integration prototype (development only)
+## Native LinkField editor
 
-This branch is an **isolated proof of integration**, not the completed replacement of
-the existing menu editor. It adds `silverstripe/linkfield:^5` and a `LinkTarget` has-one
-relation on `MenuItem`, but **deliberately retains** the current working
-`/admin/menu-manager` editor while we verify LinkField's native record-backed
-modal and save/publish behaviour. Existing development data does not need to be
-migrated.
+The menu editor at `/admin/menu-manager` provides **Header only** and **Link**
+items. A Link uses Silverstripe's `silverstripe/linkfield` module; its
+`LinkTarget` relation allows the site's installed link types (internal page,
+external URL, email, file, phone, and optional custom types).
 
-To try this branch in the DDEV project:
+A new menu item must first be persisted to obtain its owner ID: add a Link,
+click **Save all**, then select the item and edit its Link target. LinkField's
+modal saves its own draft link record; the menu's **Save all** publishes owned
+links via `$owns = ['LinkTarget']` and `publishRecursive()`.
+
+The menu hierarchy, labels, and ordering remain managed by the JSON editor
+and use optimistic revision checks. LinkField owns the relation ID itself;
+the JSON editor deliberately does not overwrite it during saves.
+
+No separate ModelAdmin prototype is installed, and there is no migration
+from the old development-only page/URL menu item fields. Run a development
+schema build after updating the module:
 
 ```bash
-ddev composer require 'dorsetdigital/silverstripe-menu-manager:dev-fix/linktarget-prototype'
+ddev composer update dorsetdigital/silverstripe-menu-manager
 ddev sake dev/build flush=1
 ```
 
-1. In **Menus**, create a menu and an item, and save it to give the item a real ID.
-2. Open **Menu Link Prototype** (`/admin/menu-link-prototype`) in the CMS.
-3. Open the saved menu item, find **Link target** and use its native LinkField
-   modal to add an internal page link; try changing to an external URL or another
-   supported LinkField type. The old **Link type** dropdown should not appear.
-4. Save and reload the item. Confirm the LinkTarget relation is retained, and check whether
-   it has a published version.
-5. If you still see **Failed to load link(s)**, inspect the Network request to `/admin/linkfield/data` for the actual HTTP status and response. In particular the request must **not** contain `itemIDs[]=NaN`.
-6. Verify the standard **Menus** screen still saves as before (this branch does not
-   yet use the new Link relation in its JSON/editor/frontend APIs).
-
-The decision gate is whether the genuine LinkField modal can work correctly for
-a menu-owned record in our CMS. Only after that passes should we remove
-`PageID`, `ExternalURL`, and `OpenInNew`, switch to two item types, and
-wire `NavigationService` to the LinkTarget relation.
-
-**Versioning:** LinkField's Link objects are versioned by default. The module
-will not globally remove `Versioned` from `Link`, since other site features
-may use it. Publication and atomicity with Save all need to be designed and
-verified before this integration can replace the existing editor.
+**Browser acceptance checks:**
+1. Create a Header and a Link, save once, and confirm the Link field loads.
+2. Add each built-in link type using its native modal.
+3. Save all and reload; check link URLs and new-window flags in frontend output.
+4. Change an existing link destination, save all, and verify published output.
+5. Verify that MODIFIED badges and toolbar Save all clear after success.
+6. Reorder or move nested items and verify that links stay attached to their owners.
 
 ## Goals
 
 - Multiple named menus with stable keys (`main`, `footer`, `legal`).
-- Internal SiteTree links, external links and heading-only items.
+- Native LinkField destinations (pages, external URLs, files, email, telephone) and header-only items.
 - Hierarchical ordering with a configurable maximum depth.
 - One editing form, one Save operation, immediate publication (no menu draft states).
 - Consistent Silverstripe admin appearance, per-menu Modified indicators and a shared unsaved-changes warning.
