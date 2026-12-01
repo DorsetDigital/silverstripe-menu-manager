@@ -72,3 +72,23 @@
 .dd-mm-details-panel .field.checkbox .form-check{display:flex;align-items:center;gap:.6rem}
 .dd-mm-details-panel .field.checkbox input[type=checkbox]{width:auto;min-width:1rem;margin:0}
 .dd-mm-details-panel .field.checkbox label{margin:0}
+
+/* Self-contained controls: Silverstripe typography and buttons, no React field lifecycle. */
+.dd-mm-details-panel .dd-mm-field{margin:1rem 0}
+.dd-mm-details-panel .dd-mm-field>label{display:block;font-weight:600;margin-bottom:.4rem}
+.dd-mm-details-panel .dd-mm-field input.form-control,
+.dd-mm-details-panel .dd-mm-field select.form-control{width:100%;max-width:100%;padding:.45rem .65rem}
+.dd-mm-details-panel .dd-mm-checkbox{display:flex;align-items:center;gap:.6rem;margin:1.1rem 0;cursor:pointer;font-weight:400}
+.dd-mm-details-panel .dd-mm-checkbox input{height:1rem;width:1rem;flex:none;margin:0}
+.dd-mm-page-current{margin:.3rem 0 .75rem;color:var(--dd-muted)}
+.dd-mm-page-dialog{width:min(580px,calc(100vw - 2rem));max-height:min(80vh,700px)}
+.dd-mm-page-dialog>input{display:block;width:100%;margin:1rem 0}
+.dd-mm-page-navigation{margin:.5rem 0}
+.dd-mm-page-results{min-height:7rem;max-height:45vh;overflow-y:auto;border:1px solid var(--dd-border);border-radius:4px;padding:.35rem}
+.dd-mm-page-row{display:flex;align-items:center;gap:.5rem;padding:.3rem;border-bottom:1px solid var(--dd-border)}
+.dd-mm-page-row:last-child{border-bottom:0}
+.dd-mm-page-select{flex:1;text-align:left;background:transparent;border:0;padding:.5rem;cursor:pointer}
+.dd-mm-page-select:hover,.dd-mm-page-select:focus-visible{background:#e7f0f7}
+.dd-mm-page-row>.dd-mm-button{white-space:nowrap}
+.dd-mm-error{margin:1rem 1.5rem}
+.dd-mm-saving{opacity:.7}
