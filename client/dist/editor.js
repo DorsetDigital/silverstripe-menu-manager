@@ -293,8 +293,8 @@
       markChanged();
     }
     function newItem() {
-      return { id: nextTemporaryId--, title: 'New link', type: 'link',
-        linkTargetId: 0, children: [] };
+      return { id: nextTemporaryId--, title: '', type: 'link',
+        linkTargetId: 0, linkTitle: '', children: [] };
     }
     function renderTree(items, parentId, depth) {
       const ul = document.createElement('ul');
@@ -339,7 +339,7 @@
         const label = document.createElement('button');
         label.type = 'button';
         label.className = 'dd-mm-row-label';
-        label.innerHTML = escapeHTML(item.title || 'Untitled') + '<small>' +
+        label.innerHTML = escapeHTML(item.title || item.linkTitle || (item.type === 'link' ? 'New link' : 'Untitled')) + '<small>' +
           escapeHTML(item.type === 'heading' ? 'Header only' :
             item.linkTargetId ? 'Link target #' + item.linkTargetId : 'No link target') + '</small>';
         label.addEventListener('click', () => { selectedId = item.id; render(); });
@@ -432,10 +432,17 @@
         container.append(wrap);
         return input;
       }
-      addField('Label', 'text', item.title, value => item.title = value);
+      if (item.type === 'heading') {
+        addField('Label', 'text', item.title, value => item.title = value);
+      }
       addField('Item type', 'select', item.type, value => {
         item.type = value;
-        if (value === 'heading') item.linkTargetId = 0;
+        if (value === 'heading') {
+          item.linkTargetId = 0;
+          item.linkTitle = '';
+        } else {
+          item.title = '';
+        }
       }, [['heading', 'Header only'], ['link', 'Link']]);
     }
 
