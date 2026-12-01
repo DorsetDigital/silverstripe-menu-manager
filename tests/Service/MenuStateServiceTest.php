@@ -32,10 +32,8 @@ class MenuStateServiceTest extends SapphireTest
                 [
                     'id' => -2,
                     'title' => 'Privacy',
-                    'type' => 'url',
-                    'url' => 'https://example.org/privacy',
-                    'pageId' => 0,
-                    'openInNew' => false,
+                    'type' => 'link',
+                    'linkTargetId' => 0,
                     'children' => [],
                 ],
             ],
@@ -68,16 +66,12 @@ class MenuStateServiceTest extends SapphireTest
                 'id' => -2,
                 'title' => 'About',
                 'type' => 'heading',
-                'url' => '',
-                'pageId' => 0,
-                'openInNew' => false,
+                'linkTargetId' => 0,
                 'children' => [[
                     'id' => -3,
                     'title' => 'Team',
-                    'type' => 'url',
-                    'url' => 'https://example.org/team',
-                    'pageId' => 0,
-                    'openInNew' => true,
+                    'type' => 'link',
+                    'linkTargetId' => 0,
                     'children' => [],
                 ]],
             ]],
@@ -100,7 +94,7 @@ class MenuStateServiceTest extends SapphireTest
         $this->assertNotSame($persisted['revision'], $reloaded['revision']);
     }
 
-    public function testInvalidPageSelectionDoesNotPersist(): void
+    public function testInvalidItemTypeDoesNotPersist(): void
     {
         $service = new MenuStateService();
         $before = $service->snapshot();
@@ -113,11 +107,9 @@ class MenuStateServiceTest extends SapphireTest
                 'maxDepth' => 4,
                 'items' => [[
                     'id' => -2,
-                    'title' => 'Missing page',
-                    'type' => 'page',
-                    'pageId' => 999999999,
-                    'url' => '',
-                    'openInNew' => false,
+                    'title' => 'Invalid item',
+                    'type' => 'obsolete-page',
+                    'linkTargetId' => 0,
                     'children' => [],
                 ]],
             ]],
@@ -137,7 +129,7 @@ class MenuStateServiceTest extends SapphireTest
         $original = $service->snapshot();
         $duplicate = [
             'id' => -5, 'title' => 'Duplicate', 'type' => 'heading',
-            'url' => '', 'pageId' => 0, 'openInNew' => false, 'children' => [],
+            'linkTargetId' => 0, 'children' => [],
         ];
         $payload = [
             'revision' => $original['revision'],
