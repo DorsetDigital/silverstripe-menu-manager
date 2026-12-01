@@ -38,3 +38,12 @@
 .dd-mm-dialog select{display:block;width:100%;padding:.45rem;margin:.5rem 0}
 .dd-mm-dialog-actions{display:flex;justify-content:flex-end;gap:.5rem;margin-top:1rem}
 @media(max-width:800px){.dd-mm-layout{grid-template-columns:1fr}.dd-mm-sidebar{border-right:0;border-bottom:1px solid var(--dd-border)}}
+
+.dd-mm-create-dialog label{display:block;font-weight:600;margin:.85rem 0 .3rem}
+.dd-mm-create-dialog input{display:block;width:100%;border:1px solid #b7c5d0;border-radius:4px;padding:.5rem}
+.dd-mm-create-dialog input[aria-invalid=true]{border-color:#c44141}
+.dd-mm-create-dialog .dd-mm-help{font-size:.85rem;color:var(--dd-muted);margin:.35rem 0 .75rem}
+.dd-mm-create-dialog .dd-mm-field-error{font-size:.85rem;color:#a62020;min-height:1rem;margin:.5rem 0}
+.dd-mm-create-dialog .dd-mm-field-error:empty{display:none}
+.dd-mm-button-primary{background:#1367a0;color:#fff;border-color:#1367a0}
+.dd-mm-button-primary:hover{background:#0f567f}
