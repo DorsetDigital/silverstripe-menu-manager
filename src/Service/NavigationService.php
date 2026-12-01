@@ -7,7 +7,9 @@ namespace DorsetDigital\MenuManager\Service;
 use DorsetDigital\MenuManager\Model\Menu;
 use DorsetDigital\MenuManager\Model\MenuItem;
 use DorsetDigital\MenuManager\View\NavigationItem;
+use SilverStripe\CMS\Model\SiteTree;
 use SilverStripe\ORM\ArrayList;
+use SilverStripe\Versioned\Versioned;
 
 /**
  * Public read API shared by SSViewer templates and headless consumers.
@@ -28,7 +30,22 @@ class NavigationService
             $byParent[(int) $item->ParentID][] = $item;
         }
 
-        return $this->buildChildren($byParent, 0, [], 1, (int) $menu->MaximumDepth);
+        // Always resolve internal links against published pages, even when called
+        // from a CMS controller or a headless build running in Draft stage.
+        $pageIds = [];
+        foreach ($items as $item) {
+            if ($item->LinkType === 'page' && $item->PageID) {
+                $pageIds[] = (int) $item->PageID;
+            }
+        }
+        $pages = [];
+        if ($pageIds) {
+            foreach (Versioned::get_by_stage(SiteTree::class, Versioned::LIVE)->filter('ID', array_unique($pageIds)) as $page) {
+                $pages[(int) $page->ID] = $page;
+            }
+        }
+
+        return $this->buildChildren($byParent, $pages, 0, [], 1, (int) $menu->MaximumDepth);
     }
 
     public function getMenu(string $menuKey): ArrayList
@@ -45,7 +62,7 @@ class NavigationService
         return $result;
     }
 
-    private function buildChildren(array $byParent, int $parentId, array $visited, int $level, int $maxDepth): ArrayList
+    private function buildChildren(array $byParent, array $pages, int $parentId, array $visited, int $level, int $maxDepth): ArrayList
     {
         $result = ArrayList::create();
         if ($level > $maxDepth) {
@@ -61,14 +78,14 @@ class NavigationService
 
             // A deleted/unpublished internal target must not generate a dead link.
             // Children of an unavailable link are deliberately omitted too.
-            if ($item->LinkType === 'page' && !$item->Page()->exists()) {
+            if ($item->LinkType === 'page' && !isset($pages[(int) $item->PageID])) {
                 continue;
             }
-            $children = $this->buildChildren($byParent, (int) $item->ID, $nextVisited, $level + 1, $maxDepth);
+            $children = $this->buildChildren($byParent, $pages, (int) $item->ID, $nextVisited, $level + 1, $maxDepth);
             $result->push(new NavigationItem(
                 (int) $item->ID,
-                $item->getNavigationTitle(),
-                $item->getLink(),
+                $item->Title ?: ($item->LinkType === 'page' ? (string) ($pages[(int) $item->PageID]->MenuTitle ?: $pages[(int) $item->PageID]->Title) : ''),
+                $item->LinkType === 'page' ? $pages[(int) $item->PageID]->Link() : $item->getLink(),
                 (bool) $item->getIsHeading(),
                 (bool) $item->OpenInNew,
                 $children,
