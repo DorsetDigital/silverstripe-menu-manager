@@ -44,10 +44,10 @@ class Menu extends DataObject
     {
         $result = parent::validate();
         if (!preg_match('/^[a-z][a-z0-9_-]*$/', (string) $this->MenuKey)) {
-            $result->addError('Menu key must begin with a lowercase letter and contain only lowercase letters, numbers, hyphens or underscores.');
+            $result->addError(_t('DDMenuManager.MODEL_INVALID_KEY', 'Menu key must begin with a lowercase letter and contain only lowercase letters, numbers, hyphens or underscores.'));
         }
         if ((int) $this->MaximumDepth < 1) {
-            $result->addError('Maximum menu depth must be at least one.');
+            $result->addError(_t('DDMenuManager.MODEL_MIN_DEPTH', 'Maximum menu depth must be at least one.'));
         }
         return $result;
     }

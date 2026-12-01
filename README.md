@@ -111,6 +111,21 @@ The array representation includes `id`, `title`, `link`, `isHeading`, `openInNew
 
 Menus take effect as soon as they are saved in the CMS. Static frontends need to be rebuilt or refreshed separately to reflect changes.
 
+## Translations
+
+The CMS interface supports Silverstripe's built-in internationalisation. Labels,
+dialogs, save feedback and validation messages use the current CMS locale;
+English is the fallback.
+
+English, German and Dutch translations are included. To add another language,
+supply the equivalent keys in `lang/<locale>.yml` for PHP
+and `client/lang/<locale>.js` for the JavaScript editor. The JavaScript files
+use `ss.i18n.addDictionary()`, and the module automatically loads the relevant
+locale dictionary. See the [Silverstripe i18n guide](https://docs.silverstripe.org/en/6/developer_guides/i18n/).
+
+Menu names, link titles and other editor-entered content are stored as entered;
+translating site content is a separate concern.
+
 ## Licence
 
 BSD 3-Clause.
