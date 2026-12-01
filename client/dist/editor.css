@@ -63,3 +63,12 @@
 .dd-mm-create-dialog .dd-mm-field-error:empty{display:none}
 .dd-mm-button-primary{background:#1367a0;color:#fff;border-color:#1367a0}
 .dd-mm-button-primary:hover{background:#0f567f}
+
+/* Preserve Silverstripe's genuine FormAction in its native toolbar so entwine
+   can AJAX-submit it; the editor exposes a sidebar control that clicks it. */
+.dd-mm-form .toolbar--south.cms-content-actions{display:none}
+.dd-mm-details-panel .field{margin:1rem 0}
+.dd-mm-details-panel .field.checkbox,
+.dd-mm-details-panel .field.checkbox .form-check{display:flex;align-items:center;gap:.6rem}
+.dd-mm-details-panel .field.checkbox input[type=checkbox]{width:auto;min-width:1rem;margin:0}
+.dd-mm-details-panel .field.checkbox label{margin:0}
