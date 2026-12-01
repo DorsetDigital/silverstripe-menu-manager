@@ -6,7 +6,7 @@ namespace DorsetDigital\MenuManager\View;
 
 use DorsetDigital\MenuManager\Service\NavigationService;
 use SilverStripe\Core\Injector\Injector;
-use SilverStripe\ORM\ArrayList;
+use SilverStripe\Model\List\ArrayList;
 use SilverStripe\View\TemplateGlobalProvider;
 
 /**
