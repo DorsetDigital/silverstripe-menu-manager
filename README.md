@@ -2,7 +2,7 @@
 
 A reusable, CMS 6-only hierarchical menu manager for Silverstripe.
 
-> **Development status:** First working implementation is on the draft feature branch. It includes a CMS admin screen, shared form, menu models, a transactional save service and a template/PHP read API. **It has not yet been installed or tested in a real Silverstripe 6 project.** This is not a release or production-ready module.
+> **Development status:** Pre-release. The module is undergoing integration testing against Silverstripe 6. The menu editor has been refactored to isolate its JavaScript controls from Silverstripe's React form widgets; do not treat it as production-ready until the DDEV smoke tests pass.
 
 ## Goals
 
@@ -44,18 +44,38 @@ $tree = $service->toArray('footer');  // nested JSON-ready arrays for Astro
 
 No module-owned public HTTP endpoint is created; projects can expose only the menus they need.
 
-## Local development install (feature branch only)
+## Local development installation
 
-Add this repository as a VCS repository in the consuming project's `composer.json`, then install the branch:
+The package is published on Packagist. During integration testing use the latest main branch:
 
 ```bash
-composer config repositories.dd-menu-manager vcs https://github.com/DorsetDigital/silverstripe-menu-manager
-composer require dorsetdigital/silverstripe-menu-manager:dev-feature/menu-editor-prototype
+ddev composer require dorsetdigital/silverstripe-menu-manager:dev-main
+ddev sake dev/build flush=1
 ```
 
-Run `dev/build?flush=1` and open `/admin/menu-manager` as an administrator.
+Open `/admin/menu-manager` as an administrator.
 
-The module intentionally does not enable a public HTTP navigation API. Projects should call `NavigationService` and serialise `toArray('footer')` from their own public API endpoint.
+## Editor architecture
+
+The CMS shell, authentication, FormAction CSRF validation, DataObjects and transactional validation remain Silverstripe-owned. Only the menu editor's controls and its local working state are custom JavaScript; there is **no React dependency or frontend build step**.
+
+- **Save all** submits `MenuState` and the CMS form's `SecurityID` to the existing protected `EditForm` action. The action responds with JSON and, on success, an authoritative snapshot containing real IDs and the current revision.
+- Client-side **MODIFIED** badges are calculated against the last successfully saved snapshot. Errors and revision conflicts leave edits intact and visible.
+- The editor refreshes Silverstripe's own dirty-form tracker after a successful save so CMS navigation warnings continue to work.
+- The internal page picker browses `SiteTree` children or searches titles through the ADMIN-protected `searchPages` endpoint. It does not use or manipulate `TreeDropdownField` internals.
+- Menus are unversioned and take effect on save; a static frontend must rebuild to receive changes.
+
+## DDEV smoke test before releasing
+
+1. Add a menu, leave the identifier blank and confirm a generated key. Navigate away without saving and confirm the CMS warns.
+2. Add a heading, an external URL and an internal page link. Use the page picker to browse into a child and select it; confirm the chosen page appears in item details.
+3. Save all. Verify the network request returns JSON with `ok: true` and a `state`, that MODIFIED disappears, and the CMS does not warn on leaving.
+4. Reload the menu manager. Verify the menu and its children persist, page selections remain correct and their IDs are positive.
+5. Edit and save again, including a sibling reorder and moving a subtree. Confirm the next page load retains the order.
+6. Open another editor with the same menus, save in the first editor, then attempt to save from the stale editor. Confirm HTTP 409, a visible conflict message and that unsaved work stays visible.
+7. Attempt to save a page link with no selection or an invalid URL. Confirm a validation message appears and no changes persist.
+
+The PHP service tests verify canonical IDs, repeat saves, invalid page rejection and revision conflicts; the full CMS browser flow above still needs verification in a real app.
 
 ## Prototyping
 
@@ -63,10 +83,10 @@ See [the UI prototype](prototype/menu-editor.html) on the feature branch. Draggi
 
 ## Development work remaining
 
-- **Run against an actual Silverstripe 6 CMS**; verify admin form renders, saves, and that CMS unsaved-change navigation warnings fire for the single hidden JSON field.
-- Verify the new **CMS-backed searchable internal-page picker** against a real SiteTree; improve keyboard navigation and editor feedback, and consider native TreeDropdownField integration if warranted.
+- **Run the DDEV browser smoke test above**, including POST/CSRF behaviour and dirty-state reset after a successful save.
+- Verify the standalone hierarchical **internal-page picker** against a real SiteTree, including keyboard navigation, deep trees and search result limits.
 - Audit the server-side hierarchy validation, transaction semantics and optimistic-revision race behaviour.
-- Use real SiteTree selectors, permission checks and CSRF protection.
+- Verify permissions and FormAction CSRF protection with an authenticated and unauthenticated integration test.
 - Test nested global template iteration, valid URL resolution, no unpublished page leaks, save conflict behaviour and missing-link handling.
 - Test drag/reorder on touch devices; the current native HTML drag is an interim replacement for the SortableJS prototype, with menu actions as a fallback.
 - Add and run the Silverstripe PHPUnit integration suite and JS interaction tests.
