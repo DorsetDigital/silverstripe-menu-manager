@@ -65,9 +65,7 @@
 .dd-mm-sidebar .dd-mm-tab+.dd-mm-tab{margin-top:.25rem}
 .dd-mm-sidebar .dd-mm-button{align-self:flex-start}
 .dd-mm-sidebar .dd-mm-add-menu{align-self:stretch;width:100%;margin-top:1.2rem;
-  padding:.7rem .9rem;text-align:center;font-weight:600;border-radius:5px;
-  border:1px solid #1367a0;background:#1367a0;color:#fff}
-.dd-mm-sidebar .dd-mm-add-menu:hover{background:#0f567f;border-color:#0f567f}
+  padding:.7rem .9rem;text-align:center;font-weight:600}
 .dd-mm-content>.dd-mm-key+h3{margin-top:1rem}
 @media(max-width:1050px){.dd-mm-workspace{grid-template-columns:1fr;flex:0 0 auto}.dd-mm-details-panel{border-left:0;border-top:1px solid var(--dd-border);padding:1.25rem 0 0;min-height:0}}
 @media(max-width:800px){.dd-mm-layout{grid-template-columns:1fr}.dd-mm-sidebar{border-right:0;border-bottom:1px solid var(--dd-border)}}
