@@ -26,6 +26,29 @@
     const collapsed = new Set();
 
     const saveButton = form.querySelector('[name="action_saveMenuState"]');
+    const pagePickerHolder = form.querySelector('[data-mm-page-picker-holder]');
+    const pagePickerInput = form.querySelector('[name="MenuItemPageID"]');
+    const pagePickerField = pagePickerInput?.closest('.field') || pagePickerInput?.parentElement || null;
+    let updatingPagePicker = false;
+    if (pagePickerInput) {
+      pagePickerInput.addEventListener('change', () => {
+        if (updatingPagePicker) return;
+        const selected = findItem(selectedId)?.item;
+        if (!selected || selected.type !== 'page') return;
+        selected.pageId = Number(pagePickerInput.value) || 0;
+        selected.pageTitle = selected.pageId ? (pagePickerInput.getAttribute('data-title') || selected.pageTitle || '') : '';
+        markChanged();
+      });
+    }
+    function setPagePicker(id) {
+      if (!pagePickerInput) return;
+      if (String(pagePickerInput.value || 0) === String(id || 0)) return;
+      updatingPagePicker = true;
+      pagePickerInput.value = String(id || '');
+      pagePickerInput.dispatchEvent(new Event('input', { bubbles: true }));
+      pagePickerInput.dispatchEvent(new Event('change', { bubbles: true }));
+      updatingPagePicker = false;
+    }
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     const currentMenu = () => working.menus.find(m => m.key === activeKey);
     const originalMenu = key => original.menus.find(m => m.key === key);
@@ -66,7 +89,7 @@
     function button(label, action, disabled = false) {
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = 'dd-mm-button';
+      b.className = 'btn btn-outline-secondary dd-mm-button';
       b.textContent = label;
       b.disabled = disabled;
       b.addEventListener('click', action);
@@ -255,67 +278,32 @@
         item.type = v; item.pageId = 0; item.url = '';
       }, [['heading', 'Heading only'], ['page', 'Internal page'], ['url', 'External URL']]);
       if (item.type === 'page') {
-        const pickerLabel = document.createElement('label');
-        pickerLabel.textContent = 'Internal page';
-        pickerLabel.htmlFor = 'dd-mm-page-search';
-        const search = document.createElement('input');
-        search.id = 'dd-mm-page-search';
-        search.type = 'search';
-        search.autocomplete = 'off';
-        search.placeholder = 'Search pages by title…';
-        search.value = item.pageTitle || (item.pageId ? 'Page #' + item.pageId : '');
-        const options = document.createElement('select');
-        options.size = 6;
-        options.setAttribute('aria-label', 'Matching pages');
-        options.hidden = true;
-        let requestCounter = 0;
-        let searchTimer;
-        search.addEventListener('input', () => {
-          const query = search.value.trim();
-          item.pageId = 0;
-          item.pageTitle = '';
-          // Invalidated selection is itself a change, even before a new page
-          // is chosen. Keep the save/leave warning in sync without rerendering
-          // and stealing focus from the search input.
-          synchronize();
-          status('Unsaved changes');
-          clearTimeout(searchTimer);
-          options.hidden = true;
-          if (query.length < 2) return;
-          searchTimer = setTimeout(async () => {
-            const requestId = ++requestCounter;
-            try {
-              const endpoint = root.dataset.pageSearchUrl;
-              if (!endpoint) return;
-              const url = endpoint + (endpoint.includes('?') ? '&' : '?') +
-                'q=' + encodeURIComponent(query);
-              const response = await fetch(url, { credentials: 'same-origin' });
-              if (!response.ok) throw Error('Page lookup failed');
-              const results = await response.json();
-              if (requestId !== requestCounter || search.value.trim() !== query) return;
-              options.replaceChildren();
-              for (const page of results) {
-                options.add(new Option(page.title + ' — ' + page.path, String(page.id)));
-                options.lastElementChild.dataset.pageTitle = page.title;
-              }
-              options.hidden = results.length === 0;
-            } catch {
-              options.hidden = true;
-            }
-          }, 200);
-        });
-        options.addEventListener('change', () => {
-          const choice = options.selectedOptions[0];
-          if (!choice) return;
-          item.pageId = Number(choice.value);
-          item.pageTitle = choice.dataset.pageTitle || choice.textContent;
-          markChanged();
-        });
-        section.append(pickerLabel, search, options);
+        const nativePicker = pagePickerField || pagePickerHolder;
+        if (nativePicker) {
+          nativePicker.hidden = false;
+          section.append(nativePicker);
+          setPagePicker(item.pageId);
+        } else {
+          const warning = document.createElement('p');
+          warning.textContent = 'The CMS page selector is unavailable.';
+          section.append(warning);
+        }
       }
       if (item.type === 'url') field('External URL', 'url', item.url, v => item.url = v);
       if (item.type !== 'heading') {
-        field('Open in new tab', 'checkbox', item.openInNew, v => item.openInNew = v);
+        const line = document.createElement('label');
+        line.className = 'dd-mm-checkbox';
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = Boolean(item.openInNew);
+        checkbox.addEventListener('change', () => {
+          item.openInNew = checkbox.checked;
+          markChanged();
+        });
+        const caption = document.createElement('span');
+        caption.textContent = 'Open in new tab';
+        line.append(checkbox, caption);
+        section.append(line);
       }
       container.append(section);
     }
@@ -432,6 +420,12 @@
     }
     function render() {
       const menu = currentMenu();
+      // Retain Silverstripe's mounted TreeDropdown and native action across rerenders.
+      if (pagePickerField && pagePickerHolder && pagePickerField.parentElement !== pagePickerHolder) {
+        pagePickerHolder.append(pagePickerField);
+      }
+      if (pagePickerHolder) pagePickerHolder.hidden = true;
+      if (saveButton && root.contains(saveButton)) saveButton.remove();
       root.replaceChildren();
       const layout = document.createElement('div'); layout.className = 'dd-mm-layout';
       const sidebar = document.createElement('aside'); sidebar.className = 'dd-mm-sidebar';
@@ -448,12 +442,12 @@
         sidebar.append(tab);
       }
       sidebar.append(button('+ Add menu', () => openCreateMenuDialog()));
-      const revert = button('Revert all changes', () => {
-        if (!dirty() || !confirm('Discard all unsaved menu changes?')) return;
-        working = deepCopy(original); activeKey = working.menus[0]?.key || null;
-        selectedId = null; collapsed.clear(); markChanged();
-      }, !dirty());
-      sidebar.append(revert);
+      // One Save action for the entire collection; use the original Silverstripe
+      // FormAction so the CMS still owns submission, validation and CSRF.
+      if (saveButton) {
+        saveButton.classList.add('dd-mm-save');
+        sidebar.append(saveButton);
+      }
       const status = document.createElement('p');
       status.className = 'dd-mm-status'; status.dataset.mmStatus = '';
       status.setAttribute('role', 'status');
@@ -492,8 +486,16 @@
           working.menus.splice(working.menus.indexOf(menu), 1);
           activeKey = working.menus[0]?.key || null; selectedId = null; markChanged();
         }));
-        content.append(tools, renderTree(menu.items, null, 1));
-        itemEditor(content);
+        const editorLayout = document.createElement('div');
+        editorLayout.className = 'dd-mm-workspace';
+        const treeArea = document.createElement('div');
+        treeArea.className = 'dd-mm-tree-panel';
+        treeArea.append(tools, renderTree(menu.items, null, 1));
+        const details = document.createElement('div');
+        details.className = 'dd-mm-details-panel';
+        itemEditor(details);
+        editorLayout.append(treeArea, details);
+        content.append(editorLayout);
       } else {
         content.textContent = 'Create a menu to begin.';
       }
