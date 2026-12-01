@@ -41,7 +41,7 @@ class MenuManagerAdmin extends LeftAndMain
 
         $state = Injector::inst()->get(MenuStateService::class)->snapshot();
         $fields = FieldList::create(
-            HiddenField::create('MenuState', '', json_encode($state, JSON_THROW_ON_ERROR)),
+            HiddenField::create('MenuState', '', json_encode($state, JSON_THROW_ON_ERROR))->addExtraClass('no-change-track'),
             LiteralField::create('MenuManagerRoot',
                 '<div class="dd-menu-manager" data-menu-manager data-link-target-url="'
                 . htmlspecialchars($this->Link('linkTargetField'), ENT_QUOTES, 'UTF-8') . '"'
