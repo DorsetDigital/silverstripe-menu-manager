@@ -20,6 +20,15 @@
 .dd-mm-row button{cursor:pointer}
 .dd-mm-row-label{flex:1;text-align:left;border:0;background:transparent;min-width:0;padding:.2rem}
 .dd-mm-drag{cursor:grab;padding:.2rem;color:var(--dd-muted)}
+.dd-mm-drag:active{cursor:grabbing}
+.dd-mm-dragging{opacity:.42;background:#eef6fd;border-style:dashed}
+.dd-mm-drag-ghost{position:fixed;top:-1000px;left:0;pointer-events:none;z-index:99999;
+  min-width:180px;max-width:350px;padding:.6rem .9rem;border-radius:5px;
+  border:1px solid #166b9f;box-shadow:0 6px 22px #0003;background:#fff;color:#243b53;
+  font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dd-mm-row.dd-mm-drop-before{box-shadow:0 -4px 0 #087cad,0 -7px 0 #fff;border-top-color:#087cad}
+.dd-mm-row.dd-mm-drop-after{box-shadow:0 4px 0 #087cad,0 7px 0 #fff;border-bottom-color:#087cad}
+
 .dd-mm-branch{list-style:none;padding:0;margin:0 0 0 1.6rem;border-left:1px solid #dde5ec}
 .dd-mm-root{list-style:none;padding:0;margin:0}
 .dd-mm-node{list-style:none}
