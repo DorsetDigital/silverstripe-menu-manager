@@ -11,14 +11,16 @@ items. A Link uses Silverstripe's `silverstripe/linkfield` module; its
 `LinkTarget` relation allows the site's installed link types (internal page,
 external URL, email, file, phone, and optional custom types).
 
-A new menu item must first be persisted to obtain its owner ID: add a Link,
-click **Save all**, then select the item and edit its Link target. LinkField's
-modal saves its own draft link record; the menu's **Save all** publishes owned
-links via `$owns = ['LinkTarget']` and `publishRecursive()`.
+Menu items are persisted automatically as soon as they are added. A newly
+created Link therefore gets a real owner ID and the native LinkField appears
+without requiring a manual Save all. LinkField's modal writes its link record;
+the editor publishes the owned link automatically via `$owns = ['LinkTarget']`
+and `publishRecursive()`.
 
-The menu hierarchy, labels, and ordering remain managed by the JSON editor
-and use optimistic revision checks. LinkField owns the relation ID itself;
-the JSON editor deliberately does not overwrite it during saves.
+The menu hierarchy, labels, and ordering are saved automatically after a
+short debounce. Requests are serialised, temporary IDs are mapped to persisted
+IDs, and optimistic revision checks still prevent silent overwrite. LinkField
+owns its relation ID; hierarchy writes never overwrite it from stale JSON.
 
 No separate ModelAdmin prototype is installed, and there is no migration
 from the old development-only page/URL menu item fields. Run a development
@@ -30,20 +32,20 @@ ddev sake dev/build flush=1
 ```
 
 **Browser acceptance checks:**
-1. Create a Header and a Link, save once, and confirm the Link field loads.
-2. Add each built-in link type using its native modal.
-3. Save all and reload; check link URLs and new-window flags in frontend output.
-4. Change an existing link destination, save all, and verify published output.
-5. Verify that MODIFIED badges and toolbar Save all clear after success.
-6. Reorder or move nested items and verify that links stay attached to their owners.
+1. Add a menu and a Link. Verify it saves automatically and LinkField appears without clicking Save all.
+2. Add a header, edit its label, and confirm it persists after reload.
+3. Add an internal page or external link in the native modal. Confirm published navigation updates without a separate save.
+4. Rapidly add and reorder nested items; verify no duplicates, lost edits or broken selected item.
+5. Delete a menu via its sidebar dot menu, confirm, and verify it disappears after reload.
+6. Simulate a failed request and verify the visible error and Retry save control.
 
 ## Goals
 
 - Multiple named menus with stable keys (`main`, `footer`, `legal`).
 - Native LinkField destinations (pages, external URLs, files, email, telephone) and header-only items.
 - Hierarchical ordering with a configurable maximum depth.
-- One editing form, one Save operation, immediate publication (no menu draft states).
-- Consistent Silverstripe admin appearance, per-menu Modified indicators and a shared unsaved-changes warning.
+- Automatic persistence of hierarchy and links, with immediate publication (no menu draft states).
+- Consistent Silverstripe admin appearance, unobtrusive saving status and explicit retry on failure.
 - Frontend-independent PHP and SSViewer read APIs.
 
 ## Menu keys
@@ -90,36 +92,25 @@ Open `/admin/menu-manager` as an administrator.
 
 ## Editor architecture
 
-The CMS shell, authentication, FormAction CSRF validation, DataObjects and transactional validation remain Silverstripe-owned. Only the menu editor's controls and its local working state are custom JavaScript; there is **no React dependency or frontend build step**.
+Silverstripe handles the CMS shell, authentication, security tokens,
+DataObjects, transactional persistence and native LinkField. Only hierarchy
+controls and the local editing state use custom JavaScript.
 
-- **Save all** submits `MenuState` and the CMS form's `SecurityID` to the existing protected `EditForm` action. The action responds with JSON and, on success, an authoritative snapshot containing real IDs and the current revision.
-- Client-side **MODIFIED** badges are calculated against the last successfully saved snapshot. Errors and revision conflicts leave edits intact and visible.
-- The editor refreshes Silverstripe's own dirty-form tracker after a successful save so CMS navigation warnings continue to work.
-- The link target editor is Silverstripe's native `LinkField`, loaded for the selected persisted MenuItem. Its owner is the actual MenuItem record; the link record is published by the menu's Save all action.
-- Menus are unversioned and take effect on save; a static frontend must rebuild to receive changes.
+- New records are created by an immediate auto-save; their real IDs are returned
+  and applied to the selection and hierarchy without clearing unsent edits.
+- Subsequent changes auto-save after a brief debounce. The client serialises
+  requests and a stale revision returns a conflict instead of overwriting
+  someone else's edits.
+- Save failures retain pending changes, show an error and provide a Retry save
+  action. There is no Save all toolbar or MODIFIED badge.
+- LinkField saves a link through its own modal; the menu editor separately
+  publishes the owned LinkTarget. Menu items are unversioned and updates take
+  effect without an explicit publication action.
+- A static frontend must still rebuild to incorporate navigation changes.
 
 ## DDEV smoke test before releasing
 
-1. Add a menu, leave the identifier blank and confirm a generated key. Navigate away without saving and confirm the CMS warns.
-2. Add a heading, an external URL and an internal page link. Confirm the **native Silverstripe page tree selector** appears in the right panel, search/browse for a page and select it. Switch to another menu item and back to confirm the selection remains.
-3. Save all. Verify the network request returns JSON with `ok: true` and a `state`, that MODIFIED disappears, and the CMS does not warn on leaving.
-4. Reload the menu manager. Verify the menu and its children persist, page selections remain correct and their IDs are positive.
-5. Edit and save again, including a sibling reorder and moving a subtree. Confirm the next page load retains the order.
-6. Open another editor with the same menus, save in the first editor, then attempt to save from the stale editor. Confirm HTTP 409, a visible conflict message and that unsaved work stays visible.
-7. Attempt to save a page link with no selection or an invalid URL. Confirm a validation message appears and no changes persist.
-
-The PHP service tests verify canonical IDs, repeat saves, invalid page rejection and revision conflicts; the full CMS browser flow above still needs verification in a real app.
-
-## Prototyping
-
-See [the UI prototype](prototype/menu-editor.html) on the feature branch. Dragging reorders siblings only; use a contextual Move to… action for changing parents.
-
-## Development work remaining
-
-- **Run the DDEV browser smoke test above**, including POST/CSRF behaviour and dirty-state reset after a successful save.
-- Verify the **native TreeDropdownField** is mounted and receives selection changes in the CMS, including keyboard navigation, searching and switching between menu items.
-- Audit the server-side hierarchy validation, transaction semantics and optimistic-revision race behaviour.
-- Verify permissions and FormAction CSRF protection with an authenticated and unauthenticated integration test.
-- Test nested global template iteration, valid URL resolution, no unpublished page leaks, save conflict behaviour and missing-link handling.
-- Test drag/reorder on touch devices; the current native HTML drag is an interim replacement for the SortableJS prototype, with menu actions as a fallback.
-- Add and run the Silverstripe PHPUnit integration suite and JS interaction tests.
+Create a clean menu, add a Link and confirm it becomes editable as soon
+as the item is persisted. Exercise internal and external LinkField types,
+header labels, rapid item creation, nested moves, deletion and reloads.
+Simulate a failed POST in browser DevTools to ensure the retry path works.
