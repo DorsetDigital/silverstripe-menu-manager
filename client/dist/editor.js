@@ -26,6 +26,67 @@
     const collapsed = new Set();
 
     const saveButton = form.querySelector('[name="action_saveMenuState"]');
+    const nativeFieldHost = form.querySelector('[data-mm-item-fields-holder]');
+    const fieldNames = {
+      title: 'MenuItemTitle',
+      type: 'MenuItemLinkType',
+      pageId: 'MenuItemPageID',
+      url: 'MenuItemExternalURL',
+      newTab: 'MenuItemOpenInNew'
+    };
+    const controls = Object.fromEntries(Object.entries(fieldNames).map(([key, name]) =>
+      [key, key === 'newTab'
+        ? form.querySelector('input[type="checkbox"][name="' + name + '"]')
+        : form.querySelector('[name="' + name + '"]')]));
+    const fieldHolders = Object.fromEntries(Object.entries(controls).map(([key, input]) =>
+      [key, input?.closest('.field') || input?.closest('.form-group') || input?.parentElement || null]));
+    // Only MenuState is authoritative for CMS change tracking. These reusable
+    // native fields display the selected item and must not independently dirty
+    // the CMS form merely when switching selection.
+    for (const holder of Object.values(fieldHolders)) {
+      holder?.querySelectorAll('input, select, textarea').forEach(input =>
+        input.classList.add('no-change-track'));
+    }
+    let syncingControls = false;
+    function setControls(item) {
+      syncingControls = true;
+      if (controls.title) controls.title.value = item.title || '';
+      if (controls.type) controls.type.value = item.type || 'heading';
+      if (controls.url) controls.url.value = item.url || '';
+      if (controls.newTab) controls.newTab.checked = !!item.openInNew;
+      if (controls.pageId) {
+        const value = item.pageId ? String(item.pageId) : '';
+        if (controls.pageId.value !== value) {
+          controls.pageId.value = value;
+          controls.pageId.dispatchEvent(new Event('input', { bubbles: true }));
+          controls.pageId.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      }
+      syncingControls = false;
+    }
+    function readControlChange(key) {
+      if (syncingControls) return;
+      const item = findItem(selectedId)?.item;
+      if (!item) return;
+      if (key === 'title') item.title = controls.title.value;
+      if (key === 'type') {
+        item.type = controls.type.value;
+        item.pageId = 0;
+        item.pageTitle = '';
+        item.url = '';
+      }
+      if (key === 'pageId') {
+        item.pageId = Number(controls.pageId.value) || 0;
+        item.pageTitle = '';
+      }
+      if (key === 'url') item.url = controls.url.value;
+      if (key === 'newTab') item.openInNew = controls.newTab.checked;
+      markChanged();
+    }
+    for (const [key, input] of Object.entries(controls)) {
+      if (!input) continue;
+      input.addEventListener('change', () => readControlChange(key));
+    }
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     const currentMenu = () => working.menus.find(m => m.key === activeKey);
     const originalMenu = key => original.menus.find(m => m.key === key);
@@ -66,7 +127,7 @@
     function button(label, action, disabled = false) {
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = 'dd-mm-button';
+      b.className = 'btn btn-outline-secondary dd-mm-button';
       b.textContent = label;
       b.disabled = disabled;
       b.addEventListener('click', action);
@@ -226,101 +287,150 @@
       const found = findItem(selectedId);
       if (!found) {
         const p = document.createElement('p');
-        p.textContent = 'Select an item to edit its label and link.';
-        container.append(p); return;
+        p.textContent = 'Select an item to edit its label and destination.';
+        container.append(p);
+        return;
       }
       const item = found.item;
       const section = document.createElement('section');
       section.className = 'dd-mm-item-editor';
-      const title = document.createElement('h3'); title.textContent = 'Edit menu item'; section.append(title);
-      function field(label, type, value, update, options = []) {
-        const text = document.createElement('label');
-        text.textContent = label;
-        const input = type === 'select' ? document.createElement('select') : document.createElement('input');
-        input.id = 'dd-mm-' + label.toLowerCase().replace(/\W+/g, '-');
-        text.htmlFor = input.id;
-        if (type === 'select') {
-          options.forEach(([value, label]) => input.add(new Option(label, value)));
-        } else { input.type = type; }
-        if (type === 'checkbox') input.checked = Boolean(value);
-        else input.value = value;
-        input.addEventListener('change', () => {
-          update(type === 'checkbox' ? input.checked : input.value);
-          markChanged();
-        });
-        section.append(text, input);
-      }
-      field('Label', 'text', item.title, v => item.title = v);
-      field('Link type', 'select', item.type, v => {
-        item.type = v; item.pageId = 0; item.url = '';
-      }, [['heading', 'Heading only'], ['page', 'Internal page'], ['url', 'External URL']]);
-      if (item.type === 'page') {
-        const pickerLabel = document.createElement('label');
-        pickerLabel.textContent = 'Internal page';
-        pickerLabel.htmlFor = 'dd-mm-page-search';
-        const search = document.createElement('input');
-        search.id = 'dd-mm-page-search';
-        search.type = 'search';
-        search.autocomplete = 'off';
-        search.placeholder = 'Search pages by title…';
-        search.value = item.pageTitle || (item.pageId ? 'Page #' + item.pageId : '');
-        const options = document.createElement('select');
-        options.size = 6;
-        options.setAttribute('aria-label', 'Matching pages');
-        options.hidden = true;
-        let requestCounter = 0;
-        let searchTimer;
-        search.addEventListener('input', () => {
-          const query = search.value.trim();
-          item.pageId = 0;
-          item.pageTitle = '';
-          // Invalidated selection is itself a change, even before a new page
-          // is chosen. Keep the save/leave warning in sync without rerendering
-          // and stealing focus from the search input.
-          synchronize();
-          status('Unsaved changes');
-          clearTimeout(searchTimer);
-          options.hidden = true;
-          if (query.length < 2) return;
-          searchTimer = setTimeout(async () => {
-            const requestId = ++requestCounter;
-            try {
-              const endpoint = root.dataset.pageSearchUrl;
-              if (!endpoint) return;
-              const url = endpoint + (endpoint.includes('?') ? '&' : '?') +
-                'q=' + encodeURIComponent(query);
-              const response = await fetch(url, { credentials: 'same-origin' });
-              if (!response.ok) throw Error('Page lookup failed');
-              const results = await response.json();
-              if (requestId !== requestCounter || search.value.trim() !== query) return;
-              options.replaceChildren();
-              for (const page of results) {
-                options.add(new Option(page.title + ' — ' + page.path, String(page.id)));
-                options.lastElementChild.dataset.pageTitle = page.title;
-              }
-              options.hidden = results.length === 0;
-            } catch {
-              options.hidden = true;
-            }
-          }, 200);
-        });
-        options.addEventListener('change', () => {
-          const choice = options.selectedOptions[0];
-          if (!choice) return;
-          item.pageId = Number(choice.value);
-          item.pageTitle = choice.dataset.pageTitle || choice.textContent;
-          markChanged();
-        });
-        section.append(pickerLabel, search, options);
-      }
-      if (item.type === 'url') field('External URL', 'url', item.url, v => item.url = v);
-      if (item.type !== 'heading') {
-        field('Open in new tab', 'checkbox', item.openInNew, v => item.openInNew = v);
+      const title = document.createElement('h3');
+      title.textContent = 'Edit menu item';
+      section.append(title);
+      setControls(item);
+      for (const name of ['title', 'type',
+          ...(item.type === 'page' ? ['pageId'] : []),
+          ...(item.type === 'url' ? ['url'] : []),
+          ...(item.type !== 'heading' ? ['newTab'] : [])]) {
+        const holder = fieldHolders[name];
+        if (holder) {
+          holder.hidden = false;
+          section.append(holder);
+        }
       }
       container.append(section);
     }
+    function menuKeyFromTitle(title) {
+      return title.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    }
+    function openCreateMenuDialog() {
+      const dialog = root.querySelector('[data-mm-create-dialog]');
+      if (!dialog) return;
+      const name = dialog.querySelector('[data-mm-new-menu-name]');
+      const key = dialog.querySelector('[data-mm-new-menu-key]');
+      const error = dialog.querySelector('[data-mm-create-error]');
+      name.value = '';
+      key.value = '';
+      error.textContent = '';
+      key.removeAttribute('aria-invalid');
+      name.removeAttribute('aria-invalid');
+      dialog.showModal();
+      name.focus();
+    }
+    function buildCreateMenuDialog() {
+      const dialog = document.createElement('dialog');
+      dialog.className = 'dd-mm-dialog dd-mm-create-dialog';
+      dialog.dataset.mmCreateDialog = '';
+      dialog.setAttribute('aria-labelledby', 'dd-mm-create-title');
+
+      const heading = document.createElement('h3');
+      heading.id = 'dd-mm-create-title';
+      heading.textContent = 'Create menu';
+
+      const nameLabel = document.createElement('label');
+      nameLabel.htmlFor = 'dd-mm-new-menu-name';
+      nameLabel.textContent = 'Menu name';
+      const name = document.createElement('input');
+      name.id = 'dd-mm-new-menu-name';
+      name.dataset.mmNewMenuName = '';
+      name.type = 'text';
+      name.maxLength = 255;
+      name.required = true;
+      name.autocomplete = 'off';
+
+      const keyLabel = document.createElement('label');
+      keyLabel.htmlFor = 'dd-mm-new-menu-key';
+      keyLabel.textContent = 'Identifier (optional)';
+      const key = document.createElement('input');
+      key.id = 'dd-mm-new-menu-key';
+      key.dataset.mmNewMenuKey = '';
+      key.type = 'text';
+      key.maxLength = 100;
+      key.autocomplete = 'off';
+      key.setAttribute('aria-describedby', 'dd-mm-new-menu-key-help');
+
+      const help = document.createElement('p');
+      help.id = 'dd-mm-new-menu-key-help';
+      help.className = 'dd-mm-help';
+      help.textContent = 'Leave blank to generate from the menu name. Lowercase letters, numbers, hyphens and underscores only. Cannot be changed later.';
+
+      const error = document.createElement('p');
+      error.dataset.mmCreateError = '';
+      error.className = 'dd-mm-field-error';
+      error.setAttribute('role', 'alert');
+
+      const actions = document.createElement('div');
+      actions.className = 'dd-mm-dialog-actions';
+      const cancel = button('Cancel', () => dialog.close());
+      const create = button('Create menu', () => {
+        const title = name.value.trim();
+        const identifier = key.value.trim() || menuKeyFromTitle(title);
+        name.removeAttribute('aria-invalid');
+        key.removeAttribute('aria-invalid');
+        error.textContent = '';
+        if (!title) {
+          error.textContent = 'Enter a menu name.';
+          name.setAttribute('aria-invalid', 'true');
+          name.focus();
+          return;
+        }
+        if (title.length > 255) {
+          error.textContent = 'Menu name must be 255 characters or fewer.';
+          name.setAttribute('aria-invalid', 'true');
+          name.focus();
+          return;
+        }
+        if (!/^[a-z][a-z0-9_-]{0,99}$/.test(identifier)) {
+          error.textContent = 'Identifier must start with a lowercase letter and contain only lowercase letters, numbers, hyphens or underscores (maximum 100 characters).';
+          key.setAttribute('aria-invalid', 'true');
+          key.focus();
+          return;
+        }
+        if (working.menus.some(menu => menu.key === identifier)) {
+          error.textContent = 'This menu identifier is already in use.';
+          key.setAttribute('aria-invalid', 'true');
+          key.focus();
+          return;
+        }
+        working.menus.push({ id: nextTemporaryId--, key: identifier, title, maxDepth: 4, items: [] });
+        activeKey = identifier;
+        selectedId = null;
+        collapsed.clear();
+        dialog.close();
+        markChanged();
+      });
+      create.classList.add('dd-mm-button-primary');
+      actions.append(cancel, create);
+      dialog.append(heading, nameLabel, name, keyLabel, key, help, error, actions);
+      dialog.addEventListener('keydown', event => {
+        if (event.key === 'Enter' && event.target instanceof HTMLInputElement) {
+          event.preventDefault();
+          create.click();
+        }
+      });
+      return dialog;
+    }
     function render() {
       const menu = currentMenu();
+      // Retain Silverstripe's mounted TreeDropdown and native action across rerenders.
+      if (nativeFieldHost) {
+        for (const holder of Object.values(fieldHolders)) {
+          if (holder && holder.parentElement !== nativeFieldHost) nativeFieldHost.append(holder);
+        }
+        nativeFieldHost.hidden = true;
+      }
+      if (saveButton && root.contains(saveButton)) saveButton.remove();
       root.replaceChildren();
       const layout = document.createElement('div'); layout.className = 'dd-mm-layout';
       const sidebar = document.createElement('aside'); sidebar.className = 'dd-mm-sidebar';
@@ -331,27 +441,18 @@
         tab.textContent = entry.title;
         if (modified(entry)) {
           const badge = document.createElement('span');
-          badge.className = 'dd-mm-modified'; badge.textContent = 'Modified'; tab.append(badge);
+          badge.className = 'badge status-modified dd-mm-modified'; badge.textContent = 'Modified'; tab.append(badge);
         }
         tab.addEventListener('click', () => { activeKey = entry.key; selectedId = null; collapsed.clear(); render(); });
         sidebar.append(tab);
       }
-      sidebar.append(button('+ Add menu', () => {
-        const title = prompt('Menu name');
-        if (!title?.trim()) return;
-        const key = prompt('Stable menu key (lowercase)', title.toLowerCase().replace(/[^a-z0-9]+/g, '-'));
-        if (!key || !/^[a-z][a-z0-9_-]*$/.test(key) || working.menus.some(m => m.key === key)) {
-          alert('Menu key must be unique and contain lowercase letters, numbers, hyphens or underscores.'); return;
-        }
-        working.menus.push({ id: nextTemporaryId--, key, title: title.trim(), maxDepth: 4, items: [] });
-        activeKey = key; selectedId = null; markChanged();
-      }));
-      const revert = button('Revert all changes', () => {
-        if (!dirty() || !confirm('Discard all unsaved menu changes?')) return;
-        working = deepCopy(original); activeKey = working.menus[0]?.key || null;
-        selectedId = null; collapsed.clear(); markChanged();
-      }, !dirty());
-      sidebar.append(revert);
+      sidebar.append(button('+ Add menu', () => openCreateMenuDialog()));
+      // One Save action for the entire collection; use the original Silverstripe
+      // FormAction so the CMS still owns submission, validation and CSRF.
+      if (saveButton) {
+        saveButton.classList.add('dd-mm-save');
+        sidebar.append(saveButton);
+      }
       const status = document.createElement('p');
       status.className = 'dd-mm-status'; status.dataset.mmStatus = '';
       status.setAttribute('role', 'status');
@@ -362,7 +463,7 @@
       if (menu) {
         const header = document.createElement('h3'); header.textContent = menu.title;
         if (modified(menu)) {
-          const mod = document.createElement('span'); mod.className = 'dd-mm-modified';
+          const mod = document.createElement('span'); mod.className = 'badge status-modified dd-mm-modified';
           mod.textContent = 'Modified'; header.append(' ', mod);
         }
         content.append(header);
@@ -390,8 +491,16 @@
           working.menus.splice(working.menus.indexOf(menu), 1);
           activeKey = working.menus[0]?.key || null; selectedId = null; markChanged();
         }));
-        content.append(tools, renderTree(menu.items, null, 1));
-        itemEditor(content);
+        const editorLayout = document.createElement('div');
+        editorLayout.className = 'dd-mm-workspace';
+        const treeArea = document.createElement('div');
+        treeArea.className = 'dd-mm-tree-panel';
+        treeArea.append(tools, renderTree(menu.items, null, 1));
+        const details = document.createElement('div');
+        details.className = 'dd-mm-details-panel';
+        itemEditor(details);
+        editorLayout.append(treeArea, details);
+        content.append(editorLayout);
       } else {
         content.textContent = 'Create a menu to begin.';
       }
@@ -406,6 +515,7 @@
       const actions = document.createElement('div'); actions.className = 'dd-mm-dialog-actions';
       actions.append(button('Cancel', () => dialog.close()), button('Move item', commitMove));
       dialog.append(heading, description, picker, actions); root.append(dialog);
+      root.append(buildCreateMenuDialog());
       if (saveButton) saveButton.disabled = !dirty();
     }
 

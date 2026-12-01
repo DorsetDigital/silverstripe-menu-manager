@@ -14,8 +14,12 @@ use SilverStripe\Core\Injector\Injector;
 use SilverStripe\Forms\FieldList;
 use SilverStripe\Forms\Form;
 use SilverStripe\Forms\FormAction;
+use SilverStripe\Forms\TextField;
+use SilverStripe\Forms\DropdownField;
+use SilverStripe\Forms\CheckboxField;
 use SilverStripe\Forms\HiddenField;
 use SilverStripe\Forms\LiteralField;
+use SilverStripe\Forms\TreeDropdownField;
 use SilverStripe\Security\Permission;
 use SilverStripe\View\Requirements;
 
@@ -43,14 +47,28 @@ class MenuManagerAdmin extends LeftAndMain
             HiddenField::create('MenuState', '', json_encode($state, JSON_THROW_ON_ERROR)),
             LiteralField::create('MenuManagerRoot', '<div class="dd-menu-manager" data-menu-manager data-page-search-url="'
                 . htmlspecialchars($this->Link('searchPages'), ENT_QUOTES, 'UTF-8') . '">'
-                . '<p>Loading the menu editor…</p></div>')
+                . '<p>Loading the menu editor…</p></div>'),
+            // One native field is shared by the currently selected menu item.
+            // The JS editor moves its field holder into the details panel.
+            LiteralField::create('ItemFieldsStart', '<div data-mm-item-fields-holder hidden>'),
+            TextField::create('MenuItemTitle', 'Label')->addExtraClass('no-change-track'),
+            DropdownField::create('MenuItemLinkType', 'Link type', [
+                'heading' => 'Heading only',
+                'page' => 'Internal page',
+                'url' => 'External URL',
+            ])->addExtraClass('no-change-track'),
+            TreeDropdownField::create('MenuItemPageID', 'Internal page', SiteTree::class)
+                ->setHasEmptyDefault(true)->addExtraClass('no-change-track'),
+            TextField::create('MenuItemExternalURL', 'External URL')->addExtraClass('no-change-track'),
+            CheckboxField::create('MenuItemOpenInNew', 'Open in new tab')->addExtraClass('no-change-track'),
+            LiteralField::create('ItemFieldsEnd', '</div>')
         );
         $actions = FieldList::create(
-            FormAction::create('saveMenuState', 'Save all')->addExtraClass('btn-primary')
+            FormAction::create('saveMenuState', 'Save all')->addExtraClass('btn btn-primary')
         );
 
         $form = Form::create($this, 'EditForm', $fields, $actions);
-        $form->addExtraClass('CMS-edit-form');
+        $form->addExtraClass('cms-edit-form');
         $form->setTemplate($this->getTemplatesWithSuffix('_EditForm'));
         return $form;
     }
