@@ -28,7 +28,19 @@ h1{font-size:1.3rem;margin:0}h2{font-size:1.15rem;margin:0 0 .25rem}p{margin:.25
 .editor label{display:block;font-size:.9rem;font-weight:600;margin:.65rem 0 .25rem}
 .editor input,.editor select{width:100%;padding:.45rem;border:1px solid #b7c3cf;border-radius:4px}
 .status{font-size:.9rem;color:#38566d;min-height:1.5rem}pre{max-height:220px;overflow:auto;font-size:.75rem;background:#101c2a;color:#e5e7eb;padding:1rem;border-radius:5px}
-.sortable-ghost{opacity:.4}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
+.sortable-ghost{opacity:.4}
+.branch-toggle{border:0;background:transparent;width:1.7rem;min-width:1.7rem;cursor:pointer;color:#52738a}
+.item-row{position:relative}.menu-actions{position:relative}
+.menu-actions summary{list-style:none;cursor:pointer;padding:.25rem .5rem;border-radius:4px;font-size:1.2rem}
+.menu-actions summary::-webkit-details-marker{display:none}
+.menu-actions[open] summary,.menu-actions summary:hover{background:#e9f2fa}
+.actions-panel{position:absolute;z-index:20;right:0;top:100%;background:white;min-width:185px;border:1px solid #b9c5d0;border-radius:5px;padding:.3rem;box-shadow:0 5px 18px #0003;display:grid}
+.actions-panel button{background:white;border:0;border-radius:4px;text-align:left;padding:.5rem}
+.actions-panel button:hover,.actions-panel button:focus-visible{background:#e9f2fa}
+.actions-panel button:disabled{opacity:.4}.tree-item:has(>.item-row .menu-actions[open]){position:relative;z-index:21}
+dialog{border:1px solid #bdcbd6;border-radius:8px;padding:1.25rem;width:min(460px,calc(100vw - 2rem));box-shadow:0 20px 45px #0004}
+dialog::backdrop{background:#1c304c88}dialog label{display:block;margin:.7rem 0 .3rem;font-weight:600}
+dialog select{width:100%;padding:.5rem}.dialog-actions{display:flex;justify-content:flex-end;gap:.5rem;margin-top:1rem}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
 @media(max-width:850px){main{grid-template-columns:1fr}.layout{grid-template-columns:1fr}.editor{border-left:0;border-top:1px solid #d6dce3;padding:1rem 0 0}}
 </style>
 </head>
@@ -50,7 +62,7 @@ h1{font-size:1.3rem;margin:0}h2{font-size:1.15rem;margin:0 0 .25rem}p{margin:.25
 <div class="layout">
 <div>
 <div id="tree" aria-label="Menu hierarchy"></div>
-<p class="status" id="status" role="status" aria-live="polite">Select an item to edit it. Drag by the handle, or use the arrow buttons.</p>
+<p class="status" id="status" role="status" aria-live="polite">Select an item to edit it. Drag to reorder within its level; use ⋯ to move to another parent.</p>
 </div>
 <div class="editor" id="editor">
 <h2>Item details</h2><p>Select an item in the tree.</p>
@@ -59,6 +71,14 @@ h1{font-size:1.3rem;margin:0}h2{font-size:1.15rem;margin:0 0 .25rem}p{margin:.25
 <details style="margin-top:1rem"><summary>Inspect saved JSON (prototype only)</summary><pre id="output">Save the menu to see its data.</pre></details>
 </section>
 </main>
+<dialog id="move-dialog" aria-labelledby="move-title">
+<form method="dialog" id="move-form">
+<h2 id="move-title">Move menu item</h2>
+<p id="move-description"></p>
+<label for="new-parent">New parent</label><select id="new-parent"></select>
+<p id="move-feedback" class="status" role="status"></p>
+<div class="dialog-actions"><button class="btn" value="cancel">Cancel</button><button class="btn primary" value="move">Move item</button></div>
+</form></dialog>
 <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.6/Sortable.min.js"></script>
 <script>
 "use strict";
@@ -73,7 +93,9 @@ const menus=[
  ]},
  {key:"legal",title:"Legal links",maxDepth:2,items:[node(9,"Privacy","page","/privacy"),node(10,"Terms","page","/terms")]}
 ];
-let active=menus[0],selectedId=null, dirty=false,sortables=[];
+let active=menus[0],selectedId=null,dirty=false,sortables=[],moveId=null;
+const collapsed=new Set();
+const saved=new Map(menus.map(menu=>[menu.key,JSON.stringify(menu)]));
 const $=s=>document.querySelector(s);
 const status=message=>$("#status").textContent=message;
 function locate(id,items=active.items,parent=null){
@@ -100,28 +122,67 @@ function buildList(items,parentId=null){
  for(const item of items){
   const li=document.createElement("li");li.className="tree-item";li.dataset.id=item.id;
   const row=document.createElement("div");row.className="item-row"+(selectedId===item.id?" selected":"");
-  const handle=document.createElement("span");handle.className="drag";handle.textContent="⠿";handle.title="Drag to move";handle.setAttribute("aria-hidden","true");row.append(handle);
-  const choose=makeButton("▸", "Edit "+item.title);choose.className="item-label";choose.innerHTML=safeLabel(item.title)+"<small>"+safeLabel(item.type==="heading"?"Heading only":item.destination||"No destination")+"</small>";
+  const handle=document.createElement("span");handle.className="drag";handle.textContent="⠿";handle.title="Drag to reorder within this level";handle.setAttribute("aria-hidden","true");row.append(handle);
+  const toggle=makeButton(item.children.length?(collapsed.has(item.id)?"▸":"▾"):"",item.children.length?"Toggle "+item.title:"No children",!item.children.length);
+  toggle.className="branch-toggle";toggle.setAttribute("aria-expanded",String(!collapsed.has(item.id)));
+  toggle.addEventListener("click",()=>{if(collapsed.has(item.id))collapsed.delete(item.id);else collapsed.add(item.id);render()});row.append(toggle);
+  const choose=makeButton("▸","Edit "+item.title);choose.className="item-label";choose.innerHTML=safeLabel(item.title)+"<small>"+safeLabel(item.type==="heading"?"Heading only":item.destination||"No destination")+"</small>";
   choose.addEventListener("click",()=>{selectedId=item.id;render()});row.append(choose);
-  const n=levelOf(item.id), siblings=locate(item.id).siblings, ix=locate(item.id).index;
-  const up=makeButton("↑","Move "+item.title+" up",ix===0);up.addEventListener("click",()=>moveSibling(item.id,-1));row.append(up);
-  const down=makeButton("↓","Move "+item.title+" down",ix===siblings.length-1);down.addEventListener("click",()=>moveSibling(item.id,1));row.append(down);
-  const indent=makeButton("→","Nest "+item.title+" below previous item",ix===0||n+depth(item)>active.maxDepth);indent.addEventListener("click",()=>indentItem(item.id));row.append(indent);
-  const outdent=makeButton("←","Outdent "+item.title,n===1);outdent.addEventListener("click",()=>outdentItem(item.id));row.append(outdent);
-  li.append(row,buildList(item.children,item.id));ul.append(li);
+  const loc=locate(item.id);
+  const menu=document.createElement("details");menu.className="menu-actions";
+  const summary=document.createElement("summary");summary.textContent="⋯";summary.setAttribute("aria-label","Actions for "+item.title);menu.append(summary);
+  const actions=document.createElement("div");actions.className="actions-panel";
+  function action(label,handler,disabled=false){const b=document.createElement("button");b.type="button";b.textContent=label;b.disabled=disabled;b.addEventListener("click",handler);actions.append(b)}
+  action("Move up",()=>moveSibling(item.id,-1),loc.index===0);
+  action("Move down",()=>moveSibling(item.id,1),loc.index===loc.siblings.length-1);
+  action("Move to…",()=>openMoveDialog(item.id));
+  action("Delete…",()=>deleteItem(item.id));
+  menu.append(actions);row.append(menu);li.append(row);
+  if(item.children.length&&!collapsed.has(item.id))li.append(buildList(item.children,item.id));
+  ul.append(li);
  }
  return ul;
 }
+function deleteItem(id){
+ const found=locate(id);if(!found||!confirm('Delete "'+found.item.title+'" and its child items?'))return;
+ found.siblings.splice(found.index,1);selectedId=null;markDirty();render();
+}
+function descendantIds(item){
+ const ids=new Set([item.id]);function visit(items){for(const child of items){ids.add(child.id);visit(child.children)}}visit(item.children);return ids;
+}
+function candidateParents(items,level,excluded){
+ let result=[];for(const item of items){if(excluded.has(item.id))continue;result.push({item,level});result=result.concat(candidateParents(item.children,level+1,excluded))}return result;
+}
+function openMoveDialog(id){
+ const found=locate(id);if(!found)return;moveId=id;
+ const picker=$("#new-parent");picker.replaceChildren();
+ const root=document.createElement("option");root.value="root";root.textContent="Top level";picker.append(root);
+ for(const candidate of candidateParents(active.items,1,descendantIds(found.item))){
+  if(candidate.level+depth(found.item)>active.maxDepth)continue;
+  const option=document.createElement("option");option.value=String(candidate.item.id);option.textContent="  ".repeat(candidate.level-1)+candidate.item.title;picker.append(option);
+ }
+ picker.value=found.parent?String(found.parent.id):"root";
+ $("#move-description").textContent='Move "'+found.item.title+'" and all its children together.';
+ $("#move-feedback").textContent="The branch will be added at the end of the selected level.";
+ $("#move-dialog").showModal();
+}
+$("#move-form").addEventListener("submit",event=>{
+ if(event.submitter?.value!=="move")return;
+ event.preventDefault();
+ const found=locate(moveId);if(!found){$("#move-dialog").close();return}
+ const value=$("#new-parent").value,parent=value==="root"?null:locate(Number(value));
+ if(value!=="root"&&!parent){$("#move-feedback").textContent="Invalid destination.";return}
+ if(parent&&(descendantIds(found.item).has(parent.item.id)||levelOf(parent.item.id)+depth(found.item)>active.maxDepth)){
+  $("#move-feedback").textContent="Invalid hierarchy or maximum depth exceeded.";return;
+ }
+ const dest=parent?parent.item.children:active.items;
+ if(dest===found.siblings){$("#move-dialog").close();return}
+ found.siblings.splice(found.index,1);dest.push(found.item);markDirty();$("#move-dialog").close();render();
+});
+document.addEventListener("click",event=>{
+ for(const menu of document.querySelectorAll(".menu-actions[open]"))if(!menu.contains(event.target))menu.open=false;
+});
 function moveSibling(id,offset){const p=locate(id);if(!p)return;const j=p.index+offset;if(j<0||j>=p.siblings.length)return;[p.siblings[p.index],p.siblings[j]]=[p.siblings[j],p.siblings[p.index]];markDirty();render()}
-function indentItem(id){
- const p=locate(id);if(!p||p.index===0)return;
- if(levelOf(id)+depth(p.item)>active.maxDepth){status("Maximum menu depth reached.");return}
- const previous=p.siblings[p.index-1];p.siblings.splice(p.index,1);previous.children.push(p.item);markDirty();render();
-}
-function outdentItem(id){
- const p=locate(id);if(!p||!p.parent)return;
- const ancestor=locate(p.parent.id);p.siblings.splice(p.index,1);ancestor.siblings.splice(ancestor.index+1,0,p.item);markDirty();render()
-}
 function serializeDom(list){return [...list.children].filter(x=>x.matches(".tree-item")).map(li=>({id:Number(li.dataset.id),children:serializeDom(li.querySelector(":scope > ul"))}))}
 function applyTree(raw,original){
  const byId=new Map();const gather=items=>items.forEach(item=>{byId.set(item.id,item);gather(item.children)});gather(original);
@@ -137,14 +198,22 @@ function applyTree(raw,original){
  return rebuilt;
 }
 function bindSortables(){
- sortables.forEach(x=>x.destroy());sortables=[];
- if(typeof Sortable==="undefined"){status("Drag-and-drop unavailable. Arrow buttons still work.");return}
+ sortables.forEach(sortable=>sortable.destroy());sortables=[];
+ if(typeof Sortable==="undefined"){status("Drag unavailable; use ⋯ item actions.");return}
  document.querySelectorAll("#tree ul").forEach(el=>{
-  sortables.push(new Sortable(el,{group:"menu-tree",animation:130,handle:".drag",fallbackOnBody:true,swapThreshold:.65,
-   onEnd(){
+  sortables.push(new Sortable(el,{animation:130,handle:".drag",fallbackOnBody:true,
+   // Deliberately omit group: items cannot move between levels during drag.
+   onEnd(event){
+    if(event.oldIndex===event.newIndex)return;
     try{
-     const proposed=serializeDom($("#tree > ul"));
-     active.items=applyTree(proposed,active.items);markDirty();render();
+     const parentId=el.dataset.parent;
+     const siblings=parentId==="root"?active.items:locate(Number(parentId))?.item.children;
+     if(!siblings)throw Error("Unknown parent");
+     const ids=[...el.children].filter(x=>x.matches(".tree-item")).map(x=>Number(x.dataset.id));
+     const lookup=new Map(siblings.map(item=>[item.id,item]));
+     if(ids.length!==siblings.length||new Set(ids).size!==ids.length||ids.some(id=>!lookup.has(id)))throw Error("Invalid reordered items");
+     siblings.splice(0,siblings.length,...ids.map(id=>lookup.get(id)));
+     markDirty();render();
     }catch(e){status(e.message);render()}
    }
   }));
@@ -164,16 +233,13 @@ function editor(){
   const destination=document.createElement("input");destination.id="item-destination";destination.value=item.destination;
   field(item.type==="page"?"Page (prototype: URL; production uses SiteTree relation)":"External URL",destination,value=>item.destination=value);
  }
- const remove=makeButton("Delete item and children","Delete "+item.title);remove.style.marginTop="1rem";remove.addEventListener("click",()=>{
-  if(!confirm('Delete "'+item.title+'" and all its child items?'))return;
-  found.siblings.splice(found.index,1);selectedId=null;markDirty();render();
- });e.append(remove);
+
 }
 function render(){
  $("#menu-title").textContent=active.title;
- $("#menu-description").textContent="Reorder and nest links. Maximum depth: "+active.maxDepth+".";
+ $("#menu-description").textContent="Drag to reorder within a level; use ⋯ → Move to… for nesting. Maximum depth: "+active.maxDepth+".";
  const tabs=$("#menu-tabs");tabs.replaceChildren();
- menus.forEach(menu=>{const b=document.createElement("button");b.className="menu-tab";b.textContent=menu.title;b.setAttribute("aria-current",String(menu===active));b.addEventListener("click",()=>{if(dirty&&!confirm("Discard unsaved changes preview?"))return;active=menu;selectedId=null;dirty=false;render()});tabs.append(b)});
+ menus.forEach(menu=>{const b=document.createElement("button");b.className="menu-tab";b.textContent=menu.title;b.setAttribute("aria-current",String(menu===active));b.addEventListener("click",()=>{if(dirty&&!confirm("Discard unsaved changes?"))return;if(dirty){Object.assign(active,JSON.parse(saved.get(active.key)))}active=menu;selectedId=null;dirty=false;collapsed.clear();render()});tabs.append(b)});
  const tree=$("#tree");tree.replaceChildren(buildList(active.items));editor();bindSortables();
 }
 $("#add-root").addEventListener("click",()=>{const item=node(nextId++,"New link");active.items.push(item);selectedId=item.id;markDirty();render()});
@@ -182,12 +248,12 @@ $("#add-child").addEventListener("click",()=>{
  if(levelOf(p.item.id)>=active.maxDepth){status("Maximum menu depth reached.");return}
  const item=node(nextId++,"New link");p.item.children.push(item);selectedId=item.id;markDirty();render();
 });
-$("#new-menu").addEventListener("click",()=>{const title=prompt("Name of the new menu");if(!title?.trim())return;const menu={key:"menu-"+nextId++,title:title.trim(),maxDepth:4,items:[]};menus.push(menu);active=menu;selectedId=null;markDirty();render()});
+$("#new-menu").addEventListener("click",()=>{const title=prompt("Name of the new menu");if(!title?.trim())return;const menu={key:"menu-"+nextId++,title:title.trim(),maxDepth:4,items:[]};menus.push(menu);saved.set(menu.key,JSON.stringify(menu));active=menu;selectedId=null;collapsed.clear();markDirty();render()});
 $("#save").addEventListener("click",()=>{
  // Demo: only exports a snapshot. Production save must validate user permissions,
  // complete menu structure, depth, cycles and concurrent edits server-side.
  const snapshot={key:active.key,title:active.title,maxDepth:active.maxDepth,items:active.items};
- $("#output").textContent=JSON.stringify(snapshot,null,2);dirty=false;status("Preview saved to JSON below — no server persistence.");
+ $("#output").textContent=JSON.stringify(snapshot,null,2);saved.set(active.key,JSON.stringify(snapshot));dirty=false;status("Preview saved to JSON below — no server persistence.");
 });
 render();
 </script>
