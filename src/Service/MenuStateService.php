@@ -57,7 +57,7 @@ class MenuStateService
         $output = [];
         foreach ($byParent[$parent] ?? [] as $row) {
             if (isset($seen[$row['id']])) {
-                throw new RuntimeException('Corrupt menu hierarchy: repeated item or cycle');
+                throw new RuntimeException(_t('DDMenuManager.CORRUPT_HIERARCHY', 'Corrupt menu hierarchy: repeated item or cycle'));
             }
             $seen[$row['id']] = true;
             $row['children'] = $this->assemble($byParent, $row['id'], $seen);
@@ -91,7 +91,7 @@ class MenuStateService
     public function save(array $payload): array
     {
         if (!isset($payload['menus'], $payload['revision']) || !is_array($payload['menus']) || !is_string($payload['revision'])) {
-            throw new DomainException('Invalid menu submission.');
+            throw new DomainException(_t('DDMenuManager.INVALID_SUBMISSION', 'Invalid menu submission.'));
         }
 
         $plans = $this->validatePayload($payload['menus']);
@@ -99,7 +99,7 @@ class MenuStateService
         $db->transactionStart();
         try {
             if (!hash_equals($this->snapshot()['revision'], $payload['revision'])) {
-                throw new DomainException('The menus have changed since you opened the editor. Reload before saving.');
+                throw new DomainException(_t('DDMenuManager.CONFLICT', 'The menus have changed since you opened the editor. Reload before saving.'));
             }
 
             $oldMenuIds = [];
@@ -118,7 +118,7 @@ class MenuStateService
                 $id = $plan['id'];
                 $menu = $id > 0 ? ($oldMenuIds[$id] ?? null) : Menu::create();
                 if (!$menu) {
-                    throw new DomainException('Unknown menu reference.');
+                    throw new DomainException(_t('DDMenuManager.UNKNOWN_MENU', 'Unknown menu reference.'));
                 }
                 $menu->Title = $plan['title'];
                 $menu->MenuKey = $plan['key'];
@@ -158,7 +158,7 @@ class MenuStateService
             $id = $row['id'];
             $item = $id > 0 ? ($oldItems[$id] ?? null) : MenuItem::create();
             if (!$item || ($id > 0 && isset($kept[$id]))) {
-                throw new DomainException('Unknown or duplicated menu item.');
+                throw new DomainException(_t('DDMenuManager.UNKNOWN_ITEM', 'Unknown or duplicated menu item.'));
             }
             $item->MenuID = $menuId;
             $item->ParentID = $parentId;
@@ -185,7 +185,7 @@ class MenuStateService
     private function validatePayload(array $menus): array
     {
         if (count($menus) > 100) {
-            throw new DomainException('Too many menus.');
+            throw new DomainException(_t('DDMenuManager.TOO_MANY_MENUS', 'Too many menus.'));
         }
         $keys = [];
         $ids = [];
@@ -193,23 +193,23 @@ class MenuStateService
         $count = 0;
         foreach ($menus as &$menu) {
             if (!is_array($menu)) {
-                throw new DomainException('Invalid menu.');
+                throw new DomainException(_t('DDMenuManager.INVALID_MENU', 'Invalid menu.'));
             }
             $menu['id'] = $this->integer($menu['id'] ?? null);
             $key = $menu['key'] ?? null;
             $title = $menu['title'] ?? null;
             if (!is_string($key) || !preg_match('/^[a-z][a-z0-9_-]{0,99}$/', $key) || isset($keys[$key])) {
-                throw new DomainException('Menu keys must be unique, lowercase identifiers.');
+                throw new DomainException(_t('DDMenuManager.INVALID_MENU_KEY', 'Menu keys must be unique, lowercase identifiers.'));
             }
             if (!is_string($title) || trim($title) === '' || mb_strlen($title) > 255) {
-                throw new DomainException('Menu names are required (maximum 255 characters).');
+                throw new DomainException(_t('DDMenuManager.INVALID_MENU_NAME', 'Menu names are required (maximum 255 characters).'));
             }
             $menu['maxDepth'] = $this->integer($menu['maxDepth'] ?? null);
             if ($menu['maxDepth'] < 1 || $menu['maxDepth'] > 12) {
-                throw new DomainException('Maximum menu depth must be between 1 and 12.');
+                throw new DomainException(_t('DDMenuManager.INVALID_DEPTH', 'Maximum menu depth must be between 1 and 12.'));
             }
             if (!is_array($menu['items'] ?? null) || isset($ids[$menu['id']])) {
-                throw new DomainException('Invalid or repeated menu.');
+                throw new DomainException(_t('DDMenuManager.REPEATED_MENU', 'Invalid or repeated menu.'));
             }
             $ids[$menu['id']] = $keys[$key] = true;
             $this->validateItems($menu['items'], 1, $menu['maxDepth'], $itemIds, $count);
@@ -221,15 +221,15 @@ class MenuStateService
     private function validateItems(array &$items, int $level, int $limit, array &$ids, int &$count): void
     {
         if ($level > $limit || $count + count($items) > 2000) {
-            throw new DomainException('Menu hierarchy exceeds the configured limits.');
+            throw new DomainException(_t('DDMenuManager.TOO_MANY_ITEMS', 'Menu hierarchy exceeds the configured limits.'));
         }
         foreach ($items as &$row) {
             if (!is_array($row)) {
-                throw new DomainException('Invalid menu item.');
+                throw new DomainException(_t('DDMenuManager.INVALID_ITEM', 'Invalid menu item.'));
             }
             $row['id'] = $this->integer($row['id'] ?? null);
             if (isset($ids[$row['id']])) {
-                throw new DomainException('Menu item appears more than once.');
+                throw new DomainException(_t('DDMenuManager.REPEATED_ITEM', 'Menu item appears more than once.'));
             }
             $ids[$row['id']] = true;
             $count++;
@@ -238,16 +238,16 @@ class MenuStateService
             $row['linkTargetId'] = $this->integer($row['linkTargetId'] ?? 0);
             if (!is_string($row['title']) || mb_strlen($row['title']) > 255
                 || !in_array($row['type'], ['link', 'heading'], true) || $row['linkTargetId'] < 0) {
-                throw new DomainException('Invalid menu item fields.');
+                throw new DomainException(_t('DDMenuManager.INVALID_ITEM_FIELDS', 'Invalid menu item fields.'));
             }
             if ($row['type'] === 'heading') {
                 $row['linkTargetId'] = 0;
             }
             if ($row['id'] <= 0 && $row['linkTargetId'] !== 0) {
-                throw new DomainException('Save this menu item before selecting a link target.');
+                throw new DomainException(_t('DDMenuManager.SAVE_ITEM_FIRST', 'Save this menu item before selecting a link target.'));
             }
             if (!is_array($row['children'] ?? null)) {
-                throw new DomainException('Invalid child items.');
+                throw new DomainException(_t('DDMenuManager.INVALID_CHILDREN', 'Invalid child items.'));
             }
             if ($row['children']) {
                 $this->validateItems($row['children'], $level + 1, $limit, $ids, $count);
@@ -259,7 +259,7 @@ class MenuStateService
     private function integer(mixed $value): int
     {
         if (!is_int($value)) {
-            throw new DomainException('Invalid numeric identifier.');
+            throw new DomainException(_t('DDMenuManager.INVALID_ID', 'Invalid numeric identifier.'));
         }
         return $value;
     }
