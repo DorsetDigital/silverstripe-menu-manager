@@ -26,21 +26,16 @@
     const collapsed = new Set();
 
     let saving = false;
-    // Keep the real Silverstripe FormAction in its native bottom toolbar.
-    // Intercept its click before entwine's default AJAX form submission; our
-    // JSON save returns the canonical state required to clear MODIFIED badges.
-    const saveAction = form.querySelector('[name="action_saveMenuState"]');
-    if (saveAction) {
-      saveAction.addEventListener('click', event => {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        saveAll();
-      }, true);
-    }
-    // One native LinkField at a time. PHP binds each field to its persisted
-    // MenuItem record; React owns the HTML while that item is selected.
+    let changeVersion = 0;
+    let savedVersion = 0;
+    let saveTimer = null;
+    let saveError = '';
+    const publishTimers = new Map();
+    const publishing = new Set();
+    const republish = new Set();
+    const failedPublish = new Set();
+    // A single native LinkField is mounted for the selected persisted owner.
     const linkHost = root.querySelector('[data-mm-link-target]');
-    const touchedLinks = new Set();
     let loadedLinkItem = null;
     let linkRequest = 0;
     let linkObserver = null;
@@ -50,7 +45,62 @@
       loadedLinkItem = null;
       linkObserver?.disconnect();
       linkObserver = null;
+      // Publishing is independent of the selected field. Switching items
+      // must not cancel the publication of a link just saved in its modal.
       linkHost?.replaceChildren();
+    }
+
+    function queueLinkPublish(itemId) {
+      if (!itemId || itemId < 1) return;
+      clearTimeout(publishTimers.get(itemId));
+      publishTimers.set(itemId, setTimeout(() => {
+        publishTimers.delete(itemId);
+        publishLink(itemId);
+      }, 400));
+      renderStatus();
+    }
+
+    async function publishLink(itemId) {
+      if (publishing.has(itemId)) {
+        republish.add(itemId);
+        return;
+      }
+      publishing.add(itemId);
+      renderStatus();
+      try {
+        const body = new FormData(form);
+        body.set('id', String(itemId));
+        const response = await fetch(root.dataset.publishLinkUrl, {
+          method: 'POST', body, credentials: 'same-origin',
+          headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+        });
+        const result = await response.json();
+        if (!response.ok || !result.ok) throw Error(result.error || 'Could not publish link target.');
+        failedPublish.delete(itemId);
+        const item = findItem(itemId)?.item;
+        if (item) {
+          item.linkTargetId = Number(result.linkTargetId || 0);
+          item.linkTitle = result.linkTitle || '';
+        }
+        // Publishing changes the version state on the server, but the mounted
+        // LinkField still displays the data it fetched while the link was Draft.
+        // Refresh only after publish succeeds, and only for the same selected
+        // owner. The existing load path builds a new field with fresh Live state.
+        if (selectedId === itemId && loadedLinkItem === itemId) {
+          clearLinkField();
+        }
+        render();
+      } catch (error) {
+        saveError = error.message || 'Could not publish link target.';
+        showError(saveError);
+        // Retried by the visible retry action, not a silent retry loop.
+        failedPublish.add(itemId);
+      } finally {
+        publishing.delete(itemId);
+        if (republish.delete(itemId)) queueLinkPublish(itemId);
+        renderStatus();
+        clearNativeDirtyState();
+      }
     }
 
     async function loadLinkField() {
@@ -64,7 +114,7 @@
         if (loadedLinkItem !== item.id) {
           clearLinkField();
           loadedLinkItem = item.id;
-          linkHost.textContent = 'Save all to create this item, then choose its link target.';
+          linkHost.textContent = 'Creating link item…';
         }
         return;
       }
@@ -80,100 +130,127 @@
         if (!response.ok) throw Error('Could not load link editor (HTTP ' + response.status + ').');
         const html = await response.text();
         if (request !== linkRequest) return;
-        // Server-rendered field only, never an additional nested form.
         linkHost.innerHTML = html;
         const input = linkHost.querySelector('input[name="LinkTarget"]');
         if (!input || !linkHost.querySelector('.entwine-linkfield')) {
           throw Error('The CMS did not return a native LinkField.');
         }
-        // LinkField's own entwine handler writes input.value without emitting a
-        // DOM change event; observing its React redraw catches modal saves.
-        const readValue = () => {
-          if (request !== linkRequest) return;
-          const selected = findItem(selectedId)?.item;
-          if (!selected || selected.id !== item.id) return;
+        // LinkField persists its own owner relation and is published separately.
+        // It must not mark our auto-saving parent CMS form as unsaved.
+        input.classList.add('no-change-track');
+
+        // Native LinkField invokes onChange after a successful modal save,
+        // including when editing an existing link without changing its ID.
+        // Its entwine refresh redraws React content, which we observe without
+        // replacing the React-owned nodes.
+        let userOpenedField = false;
+        let lastValue = Number(input.value || 0);
+        let modalWasOpen = false;
+        linkHost.addEventListener('click', () => { userOpenedField = true; });
+        const inspect = () => {
+          if (request !== linkRequest || !userOpenedField) return;
           const value = Number(input.value || 0);
           if (!Number.isSafeInteger(value) || value < 0) return;
-          if (value !== selected.linkTargetId) {
-            selected.linkTargetId = value;
-            touchedLinks.add(selected.id);
-            markChanged();
+
+          // Opening the link-type picker or editing modal also redraws React.
+          // These are NOT saves. Wait until the new LinkField relation has an
+          // actual ID, or an existing edit modal has closed.
+          const modalOpen = !!linkHost.querySelector('[role="dialog"], .modal.show, .modal.in');
+          if (modalOpen) {
+            modalWasOpen = true;
+            return;
           }
+          const relationChanged = value !== lastValue;
+          const editCompleted = modalWasOpen && value > 0;
+          modalWasOpen = false;
+          if (!relationChanged && !editCompleted) return;
+          lastValue = value;
+
+          const current = findItem(item.id)?.item;
+          if (current) current.linkTargetId = value;
+          queueLinkPublish(item.id);
         };
-        linkObserver = new MutationObserver(readValue);
-        linkObserver.observe(linkHost, { childList: true, subtree: true, characterData: true });
-        input.addEventListener('change', readValue);
-        // LinkField can edit an existing destination without changing its ID.
-        // Mark the item pending publication when its editor is used; cancelling
-        // is harmless, and the ordinary Save all publishes through $owns.
-        linkHost.addEventListener('click', () => {
-          if (!touchedLinks.has(item.id)) {
-            touchedLinks.add(item.id);
-            render();
-          }
-        });
+        linkObserver = new MutationObserver(inspect);
+        linkObserver.observe(linkHost, { childList: true, subtree: true });
+        input.addEventListener('change', inspect);
       } catch (error) {
         if (request === linkRequest) linkHost.textContent = error.message;
       }
     }
 
-    async function saveAll() {
-      if (saving || !dirty()) return;
+    function remapIds(map) {
+      if (!map) return;
+      const get = id => Object.prototype.hasOwnProperty.call(map, String(id)) ?
+        Number(map[String(id)]) : id;
+      for (const menu of working.menus) {
+        menu.id = get(menu.id);
+        const visit = rows => rows.forEach(row => {
+          row.id = get(row.id);
+          visit(row.children);
+        });
+        visit(menu.items);
+      }
+      selectedId = selectedId === null ? null : get(selectedId);
+      movingId = movingId === null ? null : get(movingId);
+      const previous = [...collapsed];
+      collapsed.clear();
+      previous.forEach(id => collapsed.add(get(id)));
+    }
+
+    function scheduleSave(immediate = false) {
+      clearTimeout(saveTimer);
+      if (saving) return;
+      saveTimer = setTimeout(flushSave, immediate ? 0 : 400);
+    }
+
+    async function flushSave() {
+      clearTimeout(saveTimer);
+      if (saving || changeVersion === savedVersion) return;
       saving = true;
+      saveError = '';
       clearError();
-      root.inert = true;
-      render();
-      status('Saving…');
+      renderStatus();
+      const version = changeVersion;
+      // Keep the authoritative hierarchy revision from the last save while
+      // sending a snapshot of the editor state at this exact point.
+      const payload = deepCopy(working);
+      const body = new FormData(form);
+      body.set('MenuState', JSON.stringify(payload));
       try {
-        synchronize();
-        const body = new FormData(form);
-        body.set('MenuState', field.value);
-        body.set('action_saveMenuState', '1');
-        const response = await fetch(form.action, {
-          method: 'POST',
-          body,
-          credentials: 'same-origin',
+        const response = await fetch(root.dataset.menuSaveUrl, {
+          method: 'POST', body, credentials: 'same-origin',
           headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
         });
-        const type = response.headers.get('Content-Type') || '';
-        if (!type.includes('application/json')) {
-          throw Error('The CMS returned an unexpected response (HTTP ' + response.status + '). Your edits have not been cleared.');
+        if (!(response.headers.get('Content-Type') || '').includes('application/json')) {
+          throw Error('The CMS returned an unexpected response (HTTP ' + response.status + ').');
         }
         const result = await response.json();
-        if (!response.ok || !result.ok || !result.state || !Array.isArray(result.state.menus)) {
-          throw Error(result.error || 'Save failed (HTTP ' + response.status + ').');
+        if (!response.ok || !result.ok || !result.state) {
+          throw Error(result.error || 'Automatic save failed (HTTP ' + response.status + ').');
         }
+
+        // Changes may have happened while this request was in flight. Never
+        // replace unsent edits; remap only the newly persisted IDs.
+        remapIds(result.idMap);
+        savedVersion = version;
         original = deepCopy(result.state);
-        working = deepCopy(result.state);
-        selectedId = null;
-        collapsed.clear();
-        if (!working.menus.some(menu => menu.key === activeKey)) {
-          activeKey = working.menus[0]?.key || null;
+        if (changeVersion === version) {
+          working = deepCopy(result.state);
+        } else {
+          working.revision = result.state.revision;
         }
-        nextTemporaryId = -1;
-        touchedLinks.clear();
-        clearLinkField();
+        saveError = '';
         clearError();
-        // Keep Silverstripe's own navigation guard in sync with the authoritative
-        // snapshot. Form inputs are now identical to their saved values.
-        if (window.jQuery && window.jQuery.fn.changetracker) {
-          // reset() only clears classes; it does NOT replace the initial
-          // serialized form state inside changetracker's closure. Recreate the
-          // tracker to establish the new saved JSON as the clean baseline.
-          window.jQuery(form).changetracker('destroy');
-          window.jQuery(form).changetracker();
-        }
-        form.classList.remove('changed');
-        field.classList.remove('changed');
-        status('Menus saved successfully.');
+        synchronize();
       } catch (error) {
-        // Do not replace working/original state on error.
-        showError(error.message || 'Unable to save menus.');
+        // Preserve the unsaved editor state and offer a visible manual retry.
+        saveError = error.message || 'Automatic save failed.';
+        showError(saveError);
       } finally {
         saving = false;
-        root.inert = false;
-        synchronize();
         render();
+        if (!saveError && changeVersion !== savedVersion) scheduleSave(true);
+        clearNativeDirtyState();
       }
     }
 
@@ -194,22 +271,47 @@
       }
     }
 
-    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     const currentMenu = () => working.menus.find(m => m.key === activeKey);
-    const originalMenu = key => original.menus.find(m => m.key === key);
-    const modified = menu => !same(menu, originalMenu(menu.key)) ||
-      (menu.key === activeKey && touchedLinks.size > 0);
-    const dirty = () => !same(working.menus, original.menus) || touchedLinks.size > 0;
-    const status = message => {
+    const dirty = () => changeVersion !== savedVersion;
+    function clearNativeDirtyState() {
+      if (dirty() || saving || saveError || publishing.size || publishTimers.size || failedPublish.size) {
+        return;
+      }
+      // CMS navigation uses Silverstripe's changetracker; auto-managed fields
+      // are excluded, but reset any 'dirty' signal raised by native LinkField.
+      const $form = window.jQuery && window.jQuery(form);
+      if ($form?.data('changetracker')) {
+        $form.changetracker('reset');
+      }
+      form.classList.remove('changed');
+    }
+    function renderStatus() {
+      const el = root.querySelector('[data-mm-status]');
+      if (el) el.textContent = saveError ? 'Save failed' :
+        saving || publishing.size || publishTimers.size ? 'Saving…' :
+        dirty() ? 'Saving shortly…' : 'All changes saved';
+    }
+    function status(message) {
       const el = root.querySelector('[data-mm-status]');
       if (el) el.textContent = message;
-    };
-    function synchronize() {
-      field.value = JSON.stringify(working);
-      field.dispatchEvent(new Event('input', { bubbles: true }));
-      field.dispatchEvent(new Event('change', { bubbles: true }));
-      // Save button is rendered in the sidebar from the working state.
     }
+    function synchronize() {
+      // The hidden state exists solely to initialise this editor; no CMS
+      // change-tracker events are sent because saves happen automatically.
+      field.value = JSON.stringify(working);
+    }
+    function markChanged(immediate = false) {
+      ++changeVersion;
+      synchronize();
+      scheduleSave(immediate);
+      render();
+    }
+    window.addEventListener('beforeunload', event => {
+      if (dirty() || saving || saveError || publishing.size || publishTimers.size || failedPublish.size) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    });
     function eachItem(items, callback, level = 1, parent = null) {
       for (const item of items) {
         callback(item, level, parent);
@@ -223,6 +325,9 @@
         if (nested) return nested;
       }
       return null;
+    }
+    function itemDisplayTitle(item) {
+      return item.title || item.linkTitle || (item.type === 'link' ? 'New link' : 'Untitled');
     }
     function branchDepth(item) {
       return 1 + Math.max(0, ...item.children.map(branchDepth));
@@ -241,7 +346,6 @@
       b.addEventListener('click', action);
       return b;
     }
-    function markChanged() { synchronize(); render(); }
     function moveSibling(id, offset) {
       const found = findItem(id);
       if (!found) return;
@@ -252,7 +356,7 @@
     }
     function removeItem(id) {
       const found = findItem(id);
-      if (!found || !confirm('Delete "' + found.item.title + '" and its children?')) return;
+      if (!found || !confirm('Delete "' + itemDisplayTitle(found.item) + '" and its children?')) return;
       found.siblings.splice(found.index, 1);
       selectedId = null;
       markChanged();
@@ -268,12 +372,12 @@
       picker.add(new Option('Top level', 'root'));
       eachItem(menu.items, (item, depth) => {
         if (!excluded.has(item.id) && depth + branchDepth(found.item) <= menu.maxDepth) {
-          picker.add(new Option('  '.repeat(depth) + item.title, String(item.id)));
+          picker.add(new Option('  '.repeat(depth) + itemDisplayTitle(item), String(item.id)));
         }
       });
       picker.value = found.parent ? String(found.parent.id) : 'root';
       dialog.querySelector('[data-mm-move-description]').textContent =
-        'Move "' + found.item.title + '" and its children under:';
+        'Move "' + itemDisplayTitle(found.item) + '" and its children under:';
       dialog.showModal();
     }
     function commitMove() {
@@ -327,7 +431,7 @@
         toggle.className = 'dd-mm-toggle';
         toggle.disabled = !item.children.length;
         toggle.textContent = item.children.length ? (collapsed.has(item.id) ? '▸' : '▾') : '';
-        toggle.setAttribute('aria-label', 'Toggle children of ' + item.title);
+        toggle.setAttribute('aria-label', 'Toggle children of ' + itemDisplayTitle(item));
         toggle.setAttribute('aria-expanded', String(!collapsed.has(item.id)));
         toggle.addEventListener('click', () => {
           if (collapsed.has(item.id)) collapsed.delete(item.id);
@@ -347,7 +451,7 @@
         actions.className = 'dd-mm-actions';
         const summary = document.createElement('summary');
         summary.textContent = '⋯';
-        summary.setAttribute('aria-label', 'Actions for ' + item.title);
+        summary.setAttribute('aria-label', 'Actions for ' + itemDisplayTitle(item));
         actions.append(summary);
         const list = document.createElement('div');
         list.className = 'dd-mm-action-list';
@@ -544,7 +648,7 @@
         selectedId = null;
         collapsed.clear();
         dialog.close();
-        markChanged();
+        markChanged(true);
       });
       create.classList.add('dd-mm-button-primary');
       actions.append(cancel, create);
@@ -573,11 +677,6 @@
         const tab = document.createElement('button'); tab.type = 'button';
         tab.className = 'dd-mm-tab'; tab.setAttribute('aria-current', String(activeKey === entry.key));
         tab.textContent = entry.title;
-        if (modified(entry)) {
-          const badge = document.createElement('span');
-          badge.className = 'badge status-modified dd-mm-modified';
-          badge.textContent = 'Modified'; tab.append(badge);
-        }
         tab.addEventListener('click', () => { activeKey = entry.key; selectedId = null; collapsed.clear(); render(); });
         const menuRow = document.createElement('div');
         menuRow.className = 'dd-mm-menu-row';
@@ -614,10 +713,18 @@
       const status = document.createElement('p');
       status.className = 'dd-mm-status'; status.dataset.mmStatus = '';
       status.setAttribute('role', 'status');
-      status.textContent = saving ? 'Saving…' : (dirty() ? 'Unsaved changes' : 'All changes saved');
+      status.textContent = saveError ? 'Save failed' :
+        saving || publishing.size || publishTimers.size ? 'Saving…' :
+        dirty() ? 'Saving shortly…' : 'All changes saved';
       sidebar.append(status);
-      if (saveAction) {
-        saveAction.disabled = saving || !dirty();
+      if (saveError) {
+        sidebar.append(button('Retry save', () => {
+          saveError = '';
+          for (const itemId of failedPublish) queueLinkPublish(itemId);
+          if (dirty()) scheduleSave(true);
+          clearError();
+          render();
+        }));
       }
 
       header.replaceChildren();
@@ -635,11 +742,6 @@
       if (menu) {
         const heading = document.createElement('h3');
         heading.textContent = menu.title;
-        if (modified(menu)) {
-          const badge = document.createElement('span');
-          badge.className = 'badge status-modified dd-mm-modified';
-          badge.textContent = 'Modified'; heading.append(' ', badge);
-        }
         const keyInfo = document.createElement('p');
         keyInfo.className = 'dd-mm-key';
         const keyLabel = document.createElement('span'); keyLabel.textContent = 'Menu key: ';
@@ -648,14 +750,14 @@
         header.append(heading, keyInfo);
         const tools = document.createElement('div'); tools.className = 'dd-mm-toolbox';
         tools.append(button('+ Add link', () => {
-          const item = newItem(); menu.items.push(item); selectedId = item.id; markChanged();
+          const item = newItem(); menu.items.push(item); selectedId = item.id; markChanged(true);
         }));
         tools.append(button('+ Add child', () => {
           const found = findItem(selectedId);
           if (!found) return;
           if (found.level >= menu.maxDepth) return alert('Maximum depth reached.');
           const item = newItem(); found.item.children.push(item);
-          collapsed.delete(found.item.id); selectedId = item.id; markChanged();
+          collapsed.delete(found.item.id); selectedId = item.id; markChanged(true);
         }, selectedId === null));
         treeArea.append(tools, renderTree(menu.items, null, 1));
         itemEditor(details);

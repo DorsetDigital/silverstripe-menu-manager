@@ -79,8 +79,11 @@ class MenuStateServiceTest extends SapphireTest
             ]],
         ];
 
-        $service->save($initial);
+        $idMap = $service->save($initial);
         $persisted = $service->snapshot();
+        $this->assertSame($persisted['menus'][0]['id'], $idMap['-1']);
+        $this->assertSame($persisted['menus'][0]['items'][0]['id'], $idMap['-2']);
+        $this->assertSame($persisted['menus'][0]['items'][0]['children'][0]['id'], $idMap['-3']);
         $this->assertGreaterThan(0, $persisted['menus'][0]['id']);
         $this->assertGreaterThan(0, $persisted['menus'][0]['items'][0]['id']);
         $this->assertGreaterThan(0, $persisted['menus'][0]['items'][0]['children'][0]['id']);
