@@ -14,6 +14,9 @@ use SilverStripe\Core\Injector\Injector;
 use SilverStripe\Forms\FieldList;
 use SilverStripe\Forms\Form;
 use SilverStripe\Forms\FormAction;
+use SilverStripe\Forms\TextField;
+use SilverStripe\Forms\DropdownField;
+use SilverStripe\Forms\CheckboxField;
 use SilverStripe\Forms\HiddenField;
 use SilverStripe\Forms\LiteralField;
 use SilverStripe\Forms\TreeDropdownField;
@@ -47,10 +50,18 @@ class MenuManagerAdmin extends LeftAndMain
                 . '<p>Loading the menu editor…</p></div>'),
             // One native field is shared by the currently selected menu item.
             // The JS editor moves its field holder into the details panel.
-            LiteralField::create('PagePickerStart', '<div data-mm-page-picker-holder hidden>'),
+            LiteralField::create('ItemFieldsStart', '<div data-mm-item-fields-holder hidden>'),
+            TextField::create('MenuItemTitle', 'Label'),
+            DropdownField::create('MenuItemLinkType', 'Link type', [
+                'heading' => 'Heading only',
+                'page' => 'Internal page',
+                'url' => 'External URL',
+            ]),
             TreeDropdownField::create('MenuItemPageID', 'Internal page', SiteTree::class)
                 ->setHasEmptyDefault(true),
-            LiteralField::create('PagePickerEnd', '</div>')
+            TextField::create('MenuItemExternalURL', 'External URL'),
+            CheckboxField::create('MenuItemOpenInNew', 'Open in new tab'),
+            LiteralField::create('ItemFieldsEnd', '</div>')
         );
         $actions = FieldList::create(
             FormAction::create('saveMenuState', 'Save all')->addExtraClass('btn btn-primary')
