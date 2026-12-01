@@ -319,6 +319,117 @@
       }
       container.append(section);
     }
+    function menuKeyFromTitle(title) {
+      return title.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    }
+    function openCreateMenuDialog() {
+      const dialog = root.querySelector('[data-mm-create-dialog]');
+      if (!dialog) return;
+      const name = dialog.querySelector('[data-mm-new-menu-name]');
+      const key = dialog.querySelector('[data-mm-new-menu-key]');
+      const error = dialog.querySelector('[data-mm-create-error]');
+      name.value = '';
+      key.value = '';
+      error.textContent = '';
+      key.removeAttribute('aria-invalid');
+      name.removeAttribute('aria-invalid');
+      dialog.showModal();
+      name.focus();
+    }
+    function buildCreateMenuDialog() {
+      const dialog = document.createElement('dialog');
+      dialog.className = 'dd-mm-dialog dd-mm-create-dialog';
+      dialog.dataset.mmCreateDialog = '';
+      dialog.setAttribute('aria-labelledby', 'dd-mm-create-title');
+
+      const heading = document.createElement('h3');
+      heading.id = 'dd-mm-create-title';
+      heading.textContent = 'Create menu';
+
+      const nameLabel = document.createElement('label');
+      nameLabel.htmlFor = 'dd-mm-new-menu-name';
+      nameLabel.textContent = 'Menu name';
+      const name = document.createElement('input');
+      name.id = 'dd-mm-new-menu-name';
+      name.dataset.mmNewMenuName = '';
+      name.type = 'text';
+      name.maxLength = 255;
+      name.required = true;
+      name.autocomplete = 'off';
+
+      const keyLabel = document.createElement('label');
+      keyLabel.htmlFor = 'dd-mm-new-menu-key';
+      keyLabel.textContent = 'Identifier (optional)';
+      const key = document.createElement('input');
+      key.id = 'dd-mm-new-menu-key';
+      key.dataset.mmNewMenuKey = '';
+      key.type = 'text';
+      key.maxLength = 100;
+      key.autocomplete = 'off';
+      key.setAttribute('aria-describedby', 'dd-mm-new-menu-key-help');
+
+      const help = document.createElement('p');
+      help.id = 'dd-mm-new-menu-key-help';
+      help.className = 'dd-mm-help';
+      help.textContent = 'Leave blank to generate from the menu name. Lowercase letters, numbers, hyphens and underscores only. Cannot be changed later.';
+
+      const error = document.createElement('p');
+      error.dataset.mmCreateError = '';
+      error.className = 'dd-mm-field-error';
+      error.setAttribute('role', 'alert');
+
+      const actions = document.createElement('div');
+      actions.className = 'dd-mm-dialog-actions';
+      const cancel = button('Cancel', () => dialog.close());
+      const create = button('Create menu', () => {
+        const title = name.value.trim();
+        const identifier = key.value.trim() || menuKeyFromTitle(title);
+        name.removeAttribute('aria-invalid');
+        key.removeAttribute('aria-invalid');
+        error.textContent = '';
+        if (!title) {
+          error.textContent = 'Enter a menu name.';
+          name.setAttribute('aria-invalid', 'true');
+          name.focus();
+          return;
+        }
+        if (title.length > 255) {
+          error.textContent = 'Menu name must be 255 characters or fewer.';
+          name.setAttribute('aria-invalid', 'true');
+          name.focus();
+          return;
+        }
+        if (!/^[a-z][a-z0-9_-]{0,99}$/.test(identifier)) {
+          error.textContent = 'Identifier must start with a lowercase letter and contain only lowercase letters, numbers, hyphens or underscores (maximum 100 characters).';
+          key.setAttribute('aria-invalid', 'true');
+          key.focus();
+          return;
+        }
+        if (working.menus.some(menu => menu.key === identifier)) {
+          error.textContent = 'This menu identifier is already in use.';
+          key.setAttribute('aria-invalid', 'true');
+          key.focus();
+          return;
+        }
+        working.menus.push({ id: nextTemporaryId--, key: identifier, title, maxDepth: 4, items: [] });
+        activeKey = identifier;
+        selectedId = null;
+        collapsed.clear();
+        dialog.close();
+        markChanged();
+      });
+      create.classList.add('dd-mm-button-primary');
+      actions.append(cancel, create);
+      dialog.append(heading, nameLabel, name, keyLabel, key, help, error, actions);
+      dialog.addEventListener('keydown', event => {
+        if (event.key === 'Enter' && event.target instanceof HTMLInputElement) {
+          event.preventDefault();
+          create.click();
+        }
+      });
+      return dialog;
+    }
     function render() {
       const menu = currentMenu();
       root.replaceChildren();
@@ -336,16 +447,7 @@
         tab.addEventListener('click', () => { activeKey = entry.key; selectedId = null; collapsed.clear(); render(); });
         sidebar.append(tab);
       }
-      sidebar.append(button('+ Add menu', () => {
-        const title = prompt('Menu name');
-        if (!title?.trim()) return;
-        const key = prompt('Stable menu key (lowercase)', title.toLowerCase().replace(/[^a-z0-9]+/g, '-'));
-        if (!key || !/^[a-z][a-z0-9_-]*$/.test(key) || working.menus.some(m => m.key === key)) {
-          alert('Menu key must be unique and contain lowercase letters, numbers, hyphens or underscores.'); return;
-        }
-        working.menus.push({ id: nextTemporaryId--, key, title: title.trim(), maxDepth: 4, items: [] });
-        activeKey = key; selectedId = null; markChanged();
-      }));
+      sidebar.append(button('+ Add menu', () => openCreateMenuDialog()));
       const revert = button('Revert all changes', () => {
         if (!dirty() || !confirm('Discard all unsaved menu changes?')) return;
         working = deepCopy(original); activeKey = working.menus[0]?.key || null;
@@ -406,6 +508,7 @@
       const actions = document.createElement('div'); actions.className = 'dd-mm-dialog-actions';
       actions.append(button('Cancel', () => dialog.close()), button('Move item', commitMove));
       dialog.append(heading, description, picker, actions); root.append(dialog);
+      root.append(buildCreateMenuDialog());
       if (saveButton) saveButton.disabled = !dirty();
     }
 
