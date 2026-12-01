@@ -68,7 +68,11 @@
         // Keep Silverstripe's own navigation guard in sync with the authoritative
         // snapshot. Form inputs are now identical to their saved values.
         if (window.jQuery && window.jQuery.fn.changetracker) {
-          window.jQuery(form).changetracker('reset');
+          // reset() only clears classes; it does NOT replace the initial
+          // serialized form state inside changetracker's closure. Recreate the
+          // tracker to establish the new saved JSON as the clean baseline.
+          window.jQuery(form).changetracker('destroy');
+          window.jQuery(form).changetracker();
         }
         form.classList.remove('changed');
         field.classList.remove('changed');
