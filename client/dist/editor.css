@@ -3,10 +3,10 @@
 .dd-menu-manager button,.dd-menu-manager input,.dd-menu-manager select{font:inherit}
 .dd-menu-manager button:focus-visible,.dd-menu-manager input:focus-visible,.dd-menu-manager select:focus-visible{outline:3px solid #087cad;outline-offset:2px}
 .dd-mm-layout{display:grid;grid-template-columns:minmax(180px,240px) minmax(0,1fr);border:1px solid var(--dd-border);background:#fff;min-height:360px}
-.dd-mm-sidebar{padding:1rem;background:#f6f8fa;border-right:1px solid var(--dd-border)}
-.dd-mm-content{padding:1.2rem;min-width:0}
-.dd-mm-sidebar h3,.dd-mm-content h3{font-size:1.1rem;margin:0 0 .75rem}
-.dd-mm-tab{display:flex;justify-content:space-between;align-items:center;width:100%;border:0;border-radius:4px;background:transparent;padding:.6rem;text-align:left;cursor:pointer}
+.dd-mm-sidebar{padding:1.25rem;background:#f6f8fa;border-right:1px solid var(--dd-border);display:flex;flex-direction:column;align-items:stretch;gap:.75rem}
+.dd-mm-content{padding:1.5rem;min-width:0}
+.dd-mm-sidebar h3,.dd-mm-content h3{font-size:1.1rem;margin:0 0 1rem}
+.dd-mm-tab{display:flex;justify-content:space-between;align-items:center;width:100%;border:0;border-radius:4px;background:transparent;padding:.7rem .85rem;text-align:left;cursor:pointer;min-height:2.65rem;margin:.1rem 0}
 .dd-mm-tab[aria-current=true]{background:#dfeefa;font-weight:600}
 .dd-mm-modified{font-size:.72rem;color:#855a1e;padding-left:.25rem}
 .dd-mm-row{display:flex;align-items:center;gap:.4rem;border:1px solid var(--dd-border);border-radius:4px;margin:.25rem 0;padding:.35rem;background:#fff}
@@ -26,18 +26,34 @@
 .dd-mm-action-list{position:absolute;z-index:10;right:0;top:100%;display:grid;background:#fff;border:1px solid #b7c5d0;box-shadow:0 5px 15px #0002;border-radius:4px;min-width:155px;padding:.25rem}
 .dd-mm-action-list button{border:0;background:transparent;padding:.45rem;text-align:left}
 .dd-mm-action-list button:hover{background:#e7f0f7}
-.dd-mm-item-editor{margin-top:1.25rem;border-top:1px solid var(--dd-border);padding-top:1rem;max-width:620px}
+.dd-mm-item-editor{margin:0;padding:0;min-width:0}
 .dd-mm-item-editor label{display:block;font-weight:600;margin:.7rem 0 .25rem}
-.dd-mm-item-editor input,.dd-mm-item-editor select{display:block;width:100%;padding:.45rem;border:1px solid #b7c5d0;border-radius:4px}
-.dd-mm-toolbox{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin-bottom:.8rem}
-.dd-mm-button{border:1px solid #b7c5d0;background:#fff;padding:.35rem .65rem;border-radius:4px;cursor:pointer}
-.dd-mm-button:hover{background:#e9f2f9}
-.dd-mm-status{font-size:.85rem;color:var(--dd-muted);margin:.6rem 0}
+.dd-mm-item-editor input:not([type=checkbox]),.dd-mm-item-editor select{display:block;width:100%;padding:.45rem;border:1px solid #b7c5d0;border-radius:4px}
+.dd-mm-toolbox{display:flex;gap:.65rem;align-items:center;flex-wrap:wrap;margin-bottom:1.25rem}
+.dd-mm-button{cursor:pointer}
+
+.dd-mm-status{font-size:.85rem;color:var(--dd-muted);margin:.2rem 0 0}
 .dd-mm-dialog{border:1px solid #b7c5d0;border-radius:6px;padding:1.2rem;width:min(440px,calc(100vw - 2rem))}
 .dd-mm-dialog::backdrop{background:#22334488}
 .dd-mm-dialog select{display:block;width:100%;padding:.45rem;margin:.5rem 0}
 .dd-mm-dialog-actions{display:flex;justify-content:flex-end;gap:.5rem;margin-top:1rem}
+
+.dd-mm-sidebar .dd-mm-save{align-self:stretch;margin-top:1rem}
+.dd-mm-key{margin:0 0 1.5rem;color:var(--dd-muted)}
+.dd-mm-key code{color:inherit}
+.dd-mm-workspace{display:grid;grid-template-columns:minmax(240px,1.1fr) minmax(260px,1fr);gap:1.5rem;align-items:start}
+.dd-mm-tree-panel{min-width:0}
+.dd-mm-details-panel{min-width:0;border-left:1px solid var(--dd-border);padding-left:1.5rem;min-height:250px}
+.dd-mm-item-editor label{display:block;margin:.9rem 0 .35rem}
+.dd-mm-item-editor .dd-mm-checkbox{display:flex;align-items:center;gap:.55rem;font-weight:400;margin:1.25rem 0 .25rem;cursor:pointer}
+.dd-mm-item-editor .dd-mm-checkbox input{width:auto;min-width:1rem;height:1rem;margin:0;flex:none}
+.dd-mm-item-editor .field{margin:1rem 0}
+.dd-mm-sidebar .dd-mm-tab+.dd-mm-tab{margin-top:.25rem}
+.dd-mm-sidebar .dd-mm-button{align-self:flex-start}
+.dd-mm-content>.dd-mm-key+h3{margin-top:1rem}
+@media(max-width:1050px){.dd-mm-workspace{grid-template-columns:1fr}.dd-mm-details-panel{border-left:0;border-top:1px solid var(--dd-border);padding:1.25rem 0 0;min-height:0}}
 @media(max-width:800px){.dd-mm-layout{grid-template-columns:1fr}.dd-mm-sidebar{border-right:0;border-bottom:1px solid var(--dd-border)}}
+
 
 .dd-mm-create-dialog label{display:block;font-weight:600;margin:.85rem 0 .3rem}
 .dd-mm-create-dialog input{display:block;width:100%;border:1px solid #b7c5d0;border-radius:4px;padding:.5rem}
