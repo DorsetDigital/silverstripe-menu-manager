@@ -26,9 +26,51 @@
     const collapsed = new Set();
 
     let saving = false;
-    let nextPageRequest = 0;
-    const pageTrail = [];
-    let pageTarget = null;
+    // The native Silverstripe TreeDropdownField is rendered once by PHP.
+    // Never move or rebuild it: entwine owns its React root.
+    const tree = root.querySelector('.TreeDropdownField');
+    const treeHolder = tree?.closest('.field') || tree?.parentElement;
+    let settingPageValue = false;
+    let pageSyncAttempt = 0;
+    function nativeTreeWidget() {
+      if (!tree || !window.jQuery) return null;
+      const widget = window.jQuery(tree).entwine('ss');
+      return typeof widget.getComponent === 'function' && widget.getComponent()
+        ? widget : null;
+    }
+    function syncNativePageValue() {
+      const item = findItem(selectedId)?.item;
+      if (!item || item.type !== 'page') return;
+      const widget = nativeTreeWidget();
+      if (!widget) {
+        // CMS entwine initialises React asynchronously after the HTML arrives.
+        if (pageSyncAttempt++ < 60) requestAnimationFrame(syncNativePageValue);
+        return;
+      }
+      pageSyncAttempt = 0;
+      const target = Number(item.pageId) || 0;
+      if ((Number(widget.getValue()) || 0) === target) return;
+      settingPageValue = true;
+      widget.setValue(target || '');
+      widget.refresh();
+      settingPageValue = false;
+    }
+    if (tree && window.jQuery) {
+      // TreeDropdownField dispatches a jQuery change on its generated input.
+      window.jQuery(tree).on('change.ddMenuManager', 'input', function(event) {
+        event.stopPropagation(); // MenuState alone controls CMS dirty tracking.
+        if (settingPageValue) return;
+        const item = findItem(selectedId)?.item;
+        if (!item || item.type !== 'page') return;
+        const widget = nativeTreeWidget();
+        if (!widget) return;
+        const pageId = Number(widget.getValue()) || 0;
+        if (pageId === item.pageId) return;
+        item.pageId = pageId;
+        item.pageTitle = '';
+        markChanged();
+      });
+    }
 
     async function saveAll() {
       if (saving || !dirty()) return;
@@ -304,6 +346,7 @@
     function itemEditor(container) {
       container.replaceChildren();
       const found = findItem(selectedId);
+      if (treeHolder) treeHolder.hidden = !found || found.item.type !== 'page';
       if (!found) {
         const p = document.createElement('p');
         p.textContent = 'Select an item to edit its label and destination.';
@@ -311,6 +354,10 @@
         return;
       }
       const item = found.item;
+      if (item.type === 'page') {
+        pageSyncAttempt = 0;
+        syncNativePageValue();
+      }
       const title = document.createElement('h3');
       title.textContent = 'Edit menu item';
       container.append(title);
@@ -350,18 +397,6 @@
         item.url = '';
       }, [['heading','Heading only'],['page','Internal page'],['url','External URL']]);
 
-      if (item.type === 'page') {
-        const wrap = document.createElement('div');
-        wrap.className = 'dd-mm-field';
-        const label = document.createElement('label');
-        label.textContent = 'Internal page';
-        const value = document.createElement('p');
-        value.className = 'dd-mm-page-current';
-        value.textContent = item.pageId ? (item.pageTitle || 'Page #' + item.pageId) : 'No page selected';
-        const choose = button(item.pageId ? 'Change page…' : 'Choose page…', () => openPagePicker(item.id));
-        wrap.append(label, value, choose);
-        container.append(wrap);
-      }
       if (item.type === 'url') {
         addField('External URL', 'url', item.url, value => item.url = value);
       }
@@ -383,102 +418,6 @@
       }
     }
 
-    function buildPagePicker() {
-      const dialog = document.createElement('dialog');
-      dialog.className = 'dd-mm-dialog dd-mm-page-dialog';
-      dialog.dataset.mmPageDialog = '';
-      const heading = document.createElement('h3');
-      heading.textContent = 'Select internal page';
-      const search = document.createElement('input');
-      search.type = 'search';
-      search.className = 'form-control';
-      search.placeholder = 'Search pages…';
-      search.setAttribute('aria-label', 'Search pages');
-      const navigation = document.createElement('div');
-      navigation.className = 'dd-mm-page-navigation';
-      const back = button('← Back', () => {
-        if (pageTrail.length) {
-          pageTrail.pop();
-          refreshPages();
-        }
-      });
-      navigation.append(back);
-      const list = document.createElement('div');
-      list.className = 'dd-mm-page-results';
-      list.setAttribute('aria-live', 'polite');
-      let timer;
-      search.addEventListener('input', () => {
-        clearTimeout(timer);
-        timer = setTimeout(() => refreshPages(), 200);
-      });
-      const actions = document.createElement('div');
-      actions.className = 'dd-mm-dialog-actions';
-      actions.append(button('Cancel', () => dialog.close()));
-      dialog.append(heading, search, navigation, list, actions);
-      return dialog;
-    }
-
-    function openPagePicker(id) {
-      pageTarget = id;
-      pageTrail.length = 0;
-      const dialog = root.querySelector('[data-mm-page-dialog]');
-      const search = dialog.querySelector('input[type="search"]');
-      search.value = '';
-      dialog.showModal();
-      refreshPages();
-      search.focus();
-    }
-
-    async function refreshPages() {
-      const dialog = root.querySelector('[data-mm-page-dialog]');
-      if (!dialog?.open) return;
-      const search = dialog.querySelector('input[type="search"]');
-      const query = search.value.trim();
-      const list = dialog.querySelector('.dd-mm-page-results');
-      const back = dialog.querySelector('.dd-mm-page-navigation button');
-      back.hidden = !!query || !pageTrail.length;
-      const requestId = ++nextPageRequest;
-      list.textContent = query && query.length < 2 ? 'Enter at least two characters.' : 'Loading pages…';
-      if (query && query.length < 2) return;
-      try {
-        const endpoint = root.dataset.pageSearchUrl;
-        const url = endpoint + (endpoint.includes('?') ? '&' : '?') +
-          (query ? 'q=' + encodeURIComponent(query) : 'parent=' + (pageTrail.at(-1)?.id || 0));
-        const response = await fetch(url, { credentials: 'same-origin' });
-        if (!response.ok) throw Error('Could not load pages (' + response.status + ').');
-        const pages = await response.json();
-        if (requestId !== nextPageRequest || !dialog.open) return;
-        if (!Array.isArray(pages)) throw Error('Unexpected page search response.');
-        list.replaceChildren();
-        if (!pages.length) list.textContent = 'No pages found.';
-        for (const page of pages) {
-          const line = document.createElement('div');
-          line.className = 'dd-mm-page-row';
-          const select = button(page.title, () => {
-            const item = findItem(pageTarget)?.item;
-            if (!item || item.type !== 'page') return;
-            item.pageId = Number(page.id);
-            item.pageTitle = page.title;
-            dialog.close();
-            markChanged();
-          });
-          select.className = 'dd-mm-page-select';
-          select.title = page.path || page.title;
-          line.append(select);
-          if (!query && page.hasChildren) {
-            const children = button('Children ›', () => {
-              pageTrail.push({ id: page.id, title: page.title });
-              refreshPages();
-            });
-            children.setAttribute('aria-label', 'Browse children of ' + page.title);
-            line.append(children);
-          }
-          list.append(line);
-        }
-      } catch (error) {
-        if (requestId === nextPageRequest) list.textContent = error.message;
-      }
-    }
     function menuKeyFromTitle(title) {
       return title.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
         .toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
@@ -598,7 +537,7 @@
       const header = root.querySelector('[data-mm-menu-header]');
       const workspace = root.querySelector('.dd-mm-workspace');
       const treeArea = root.querySelector('.dd-mm-tree-panel');
-      const details = root.querySelector('.dd-mm-details-panel');
+      const details = root.querySelector('[data-mm-item-controls]');
       if (!sidebar || !header || !workspace || !treeArea || !details) return;
 
       // Only replace the sidebar and menu-tree content, not the CMS FormFields.
@@ -686,7 +625,6 @@
         actions.append(button('Cancel', () => dialog.close()), button('Move item', commitMove));
         dialog.append(heading, description, picker, actions); root.append(dialog);
         root.append(buildCreateMenuDialog());
-        root.append(buildPagePicker());
       }
       // The original action remains in the form for server-side routing.
     }
