@@ -45,12 +45,19 @@ class MenuManagerAdmin extends LeftAndMain
         $state = Injector::inst()->get(MenuStateService::class)->snapshot();
         $fields = FieldList::create(
             HiddenField::create('MenuState', '', json_encode($state, JSON_THROW_ON_ERROR)),
-            LiteralField::create('MenuManagerRoot', '<div class="dd-menu-manager" data-menu-manager data-page-search-url="'
-                . htmlspecialchars($this->Link('searchPages'), ENT_QUOTES, 'UTF-8') . '">'
-                . '<p>Loading the menu editor…</p></div>'),
-            // One native field is shared by the currently selected menu item.
-            // The JS editor moves its field holder into the details panel.
-            LiteralField::create('ItemFieldsStart', '<div data-mm-item-fields-holder hidden>'),
+            // Keep the native fields inside a stable DOM subtree. Silverstripe's
+            // TreeDropdownField is React-backed and must not be detached/recreated
+            // when switching menu items or editing the menu tree.
+            LiteralField::create('MenuManagerStart', '<div class="dd-menu-manager" data-menu-manager>'
+                . '<div class="dd-mm-layout">'
+                . '<aside class="dd-mm-sidebar"></aside>'
+                . '<section class="dd-mm-content">'
+                . '<div data-mm-menu-header></div>'
+                . '<div class="dd-mm-workspace">'
+                . '<div class="dd-mm-tree-panel"></div>'
+                . '<div class="dd-mm-details-panel">'
+                . '<div data-mm-item-editor-intro></div>'
+                . '<div data-mm-item-fields-holder hidden>'),
             TextField::create('MenuItemTitle', 'Label')->addExtraClass('no-change-track'),
             DropdownField::create('MenuItemLinkType', 'Link type', [
                 'heading' => 'Heading only',
@@ -61,14 +68,14 @@ class MenuManagerAdmin extends LeftAndMain
                 ->setHasEmptyDefault(true)->addExtraClass('no-change-track'),
             TextField::create('MenuItemExternalURL', 'External URL')->addExtraClass('no-change-track'),
             CheckboxField::create('MenuItemOpenInNew', 'Open in new tab')->addExtraClass('no-change-track'),
-            LiteralField::create('ItemFieldsEnd', '</div>')
+            LiteralField::create('MenuManagerEnd', '</div></div></div></section></div></div>')
         );
         $actions = FieldList::create(
             FormAction::create('saveMenuState', 'Save all')->addExtraClass('btn btn-primary')
         );
 
         $form = Form::create($this, 'EditForm', $fields, $actions);
-        $form->addExtraClass('cms-edit-form');
+        $form->addExtraClass('cms-edit-form dd-mm-form');
         $form->setTemplate($this->getTemplatesWithSuffix('_EditForm'));
         return $form;
     }
